@@ -14,6 +14,8 @@ import { canReadReports, pickAndReadReport } from './reportReader';
 
 const localDayOf = (iso) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
 
+// Tab labels short enough for four tabs on a phone.
+const shortLabels = { skeletalMuscle: 'Muscle', bodyFat: 'Fat %', fatMass: 'Fat lb', bodyWater: 'Water', visceralFat: 'Visceral', bmr: 'BMR' };
 const highlight = ['skeletalMuscle', 'bodyWater', 'protein', 'visceralFat', 'bmr', 'metabolicAge'];
 const chartable = ['skeletalMuscle', 'bodyFat', 'fatMass', 'bodyWater', 'visceralFat', 'bmr'];
 const fieldOf = (key) => scanFields.find((field) => field.key === key);
@@ -24,7 +26,9 @@ export function BodyScansCard({ scans, range, onAdd }) {
   const [metric, setMetric] = useState('skeletalMuscle');
   const latest = [...scans].sort((a, b) => (a.takenAt < b.takenAt ? 1 : -1))[0];
   const options = chartable.filter((key) => scans.some((scan) => scan[key] != null))
-    .map((key) => ({ value: key, label: fieldOf(key).label.replace('Skeletal muscle', 'Muscle').replace('Body water', 'Water').replace('Visceral fat', 'Visceral') }));
+    .map((key) => ({ value: key, label: shortLabels[key] ?? fieldOf(key).label }));
+  // The body map uses the newest scan that has segments, compared with the one before it that has them too.
+  const withSegments = [...scans].sort((a, b) => (a.takenAt < b.takenAt ? 1 : -1)).filter((scan) => scan.segmentMuscle || scan.segmentFat);
   const current = options.find((option) => option.value === metric)?.value ?? options[0]?.value;
   const points = current ? scanSeries(scans, current).filter((point) => point.day >= range.from && point.day <= range.to) : [];
   return <Card>
@@ -53,9 +57,10 @@ export function BodyScansCard({ scans, range, onAdd }) {
         <Segmented label="Measurement" value={current} onChange={setMetric} options={options.slice(0, 4)} />
         <WeightChart points={points} unit={fieldOf(current).unit} reading="scan" what={fieldOf(current).label} />
       </> : null}
-      {latest.segmentMuscle || latest.segmentFat ? <BodyMap latest={latest}
-        previous={[...scans].sort((x, y) => (x.takenAt < y.takenAt ? 1 : -1)).find((scan) => scan.id !== latest.id
-          && (scan.segmentMuscle || scan.segmentFat))} /> : null}
+      {withSegments.length ? <>
+        <T variant="caption" weight="semibold">{`BY BODY PART · ${shortDay(withSegments[0].day).toUpperCase()}`}</T>
+        <BodyMap latest={withSegments[0]} previous={withSegments[1]} />
+      </> : null}
       <T variant="caption">Values come from your scale app's report, exactly as written. NutriJournal doesn't estimate them.</T>
     </> : <Notice icon="information-circle-outline" tone={colors.secondary}>
       In the Arboleaf app, save a weigh-in's report as a PDF (or take a screenshot), then tap Add › Read a report. Weight, body fat and lean mass still arrive through Apple Health on their own.
