@@ -3,6 +3,7 @@
 import { getDocumentAsync } from 'expo-document-picker';
 import { extractTextFromImage, isSupported } from 'expo-text-extractor';
 import PdfThumbnail from 'react-native-pdf-thumbnail';
+import { File, Paths } from 'expo-file-system';
 import { parseArboleafReport } from './scanReport';
 
 export const canReadReports = isSupported;
@@ -18,5 +19,11 @@ export async function pickAndReadReport() {
     : [asset.uri];
   const lines = [];
   for (const uri of images) lines.push(...(await extractTextFromImage(uri)));
+  // The last recognised text stays on this phone (replaced each time) so a misread can be looked into.
+  try {
+    const file = new File(Paths.document, 'last-report-text.json');
+    if (!file.exists) file.create();
+    file.writeSync(JSON.stringify({ at: new Date().toISOString(), pages: images.length, lines }));
+  } catch { /* not essential */ }
   return { ...parseArboleafReport(lines), file: asset.name ?? (isPdf ? 'report.pdf' : 'screenshot') };
 }

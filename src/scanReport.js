@@ -8,6 +8,8 @@
 function normalise(text) {
   return text
     .replace(/[|•_~—–-]{2,}/g, ' ')
+    // Some recognisers read the range sign "~" as a dash: "50.2-65.2" is a range, not a subtraction.
+    .replace(/(\d)\s?[-–]\s?(\d)/g, '$1~$2')
     // Unit labels under the table's row names, such as "(lb)", "(Ib)", "(1b)", "(L)" or "(kg/m²)", aren't values.
     .replace(/\((?:[1lI]?b|L|kg\/m[^)]{0,3})\)/g, ' ')
     .replace(/(\d+(?:\.\d+)?)\s?[1lI]b\b/g, '$1lb')

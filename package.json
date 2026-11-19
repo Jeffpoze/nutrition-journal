@@ -7,7 +7,8 @@
     "test": "node --test",
     "start": "expo start",
     "bundle": "expo export --platform android && expo export --platform ios --output-dir dist-ios",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "postinstall": "patch-package"
   },
   "keywords": [],
   "author": "",
@@ -50,6 +51,7 @@
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "globals": "^17.14.0"
+    "globals": "^17.14.0",
+    "patch-package": "^8.0.1"
   }
 }
