@@ -22,8 +22,18 @@ export function savedScale() {
   }
 }
 
+// Writing needs the file to exist first, so create it (or replace it) before writing.
+function save(file, text) {
+  try {
+    if (!file.exists) file.create();
+    file.writeSync(text);
+  } catch (problem) {
+    console.warn('Could not save ' + file.name + ': ' + problem.message);
+  }
+}
+
 function remember(scale) {
-  try { savedFile().writeSync(JSON.stringify(scale)); } catch { /* remembered next time */ }
+  save(savedFile(), JSON.stringify(scale));
 }
 
 export function forgetScale() {
@@ -69,7 +79,7 @@ export async function connectScale({ onFrame, onDisconnect, onBattery }) {
   } catch { /* battery is optional */ }
   const frames = [];
   let saved = Date.now();
-  const flush = () => { try { framesFile().writeSync(JSON.stringify({ at: new Date().toISOString(), frames })); } catch { /* best effort */ } };
+  const flush = () => save(framesFile(), JSON.stringify({ at: new Date().toISOString(), frames }));
   const subscription = device.monitorCharacteristicForService(SERVICE, NOTIFY, (issue, value) => {
     if (issue) return;
     const hex = hexOf(value?.value);
