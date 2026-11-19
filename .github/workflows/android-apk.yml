@@ -1,0 +1,106 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/android-apk.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      tag: ${{ steps.apk.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install dependencies and run checks
+        run: |
+          npm ci
+          npm test
+          npx expo prebuild --platform android --no-install
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-37' 'build-tools;37.0.0' 'ndk;27.1.12297006'
+      - name: Build Pixel APK
+        working-directory: android
+        run: |
+          # The Expo template signs release builds with its bundled debug key.
+          # Drop that assignment so only our private key can sign the release.
+          sed -i '/^[[:space:]]*release {/,/^[[:space:]]*def enableShrinkResources/{ /signingConfig signingConfigs.debug/d; }' app/build.gradle
+          ./gradlew --no-daemon :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+      - name: Sign and verify APK
+        id: apk
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SIGNING_PACK: ${{ secrets.ANDROID_SIGNING_PACK }}
+        run: |
+          if [[ -z "$SIGNING_PACK" ]]; then
+            echo "::error::Set the ANDROID_SIGNING_PACK repository secret before publishing."
+            exit 1
+          fi
+          umask 077
+          signing_dir="$(mktemp -d)"
+          trap 'rm -rf "$signing_dir"' EXIT
+          python3 - "$signing_dir" <<'PY'
+          import base64, os, pathlib, sys
+
+          password, keystore = os.environ["SIGNING_PACK"].split("\n", 1)
+          target = pathlib.Path(sys.argv[1])
+          (target / "password").write_text(password + "\n")
+          (target / "key.p12").write_bytes(base64.b64decode(keystore.strip(), validate=True))
+          PY
+          unset SIGNING_PACK
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$signing_dir/aligned.apk"
+          "$tools/apksigner" sign --ks "$signing_dir/key.p12" --ks-key-alias nutrition-journal \
+            --ks-pass "file:$signing_dir/password" --out NutritionJournal.apk "$signing_dir/aligned.apk"
+          "$tools/apksigner" verify --verbose NutritionJournal.apk
+          "$tools/aapt" dump badging NutritionJournal.apk | tee "$signing_dir/badging"
+          grep -q "package: name='com.jeffpoze.nutritionjournal'" "$signing_dir/badging"
+          grep -q "native-code: 'arm64-v8a'" "$signing_dir/badging"
+          echo "tag=v$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        if: steps.apk.outcome == 'success'
+        with:
+          name: nutrition-journal-apk
+          path: NutritionJournal.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: nutrition-journal-apk
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          gh release create "$TAG" NutritionJournal.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Nutrition Journal $TAG" \
+            --notes 'Install NutritionJournal.apk on an arm64 Android device such as the Pixel 9.'
