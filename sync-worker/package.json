@@ -1,0 +1,9 @@
+{
+  "name": "nutrition-journal-sync",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "schema": "wrangler d1 execute nutrition-journal-sync --remote --file=schema.sql"
+  }
+}

@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DatabaseSync } = require('node:sqlite');
-const { initialize, readEntries, putEntry, hideEntry, schemaVersion } = require('../src/storage');
+const storage = require('../src/storage');
+const { initialize, readEntries, putEntry, hideEntry, schemaVersion } = storage;
 
 // A minimal stand-in for the expo-sqlite async API, backed by Node's SQLite.
 function open() {
@@ -82,4 +83,58 @@ test('removed entries stay removed when written again', async () => {
   const [entry] = await readEntries(db);
   assert.equal(entry.hidden, true);
   assert.equal(entry.kcal, 150);
+});
+
+test('settings and favorites survive reopening, and favorites are unique per food', async () => {
+  const db = open();
+  db.sqlite.exec(v010Schema);
+  await initialize(db);
+  await storage.writeSetting(db, 'goals', { kcal: 2000, protein: null });
+  await storage.putFavorite(db, { key: 'k1', name: 'Oats', amount: '40 g', kcal: 150, lastDay: '2026-11-19' });
+  await storage.putFavorite(db, { key: 'k1', name: 'Oats again', amount: '40 g', kcal: 1 });
+  await initialize(db);
+  assert.deepEqual(await storage.readSettings(db), { goals: { kcal: 2000, protein: null } });
+  const favorites = await storage.readFavorites(db);
+  assert.equal(favorites.length, 1);
+  assert.equal(favorites[0].name, 'Oats');
+  assert.equal(favorites[0].lastDay, undefined);
+  await storage.removeFavorite(db, 'k1');
+  assert.equal((await storage.readFavorites(db)).length, 0);
+});
+
+test('undo brings back an entry removed moments ago', async () => {
+  const db = open();
+  await initialize(db);
+  await putEntry(db, food);
+  await hideEntry(db, food.id);
+  await storage.unhideEntry(db, food.id);
+  assert.equal((await readEntries(db))[0].hidden, false);
+});
+
+test('workouts and doses are saved, updated and removed with lasting markers', async () => {
+  const db = open();
+  await initialize(db);
+  const session = { id: 'w1', day: '2026-11-16', finishedAt: null, exercises: [] };
+  await storage.putRecord(db, 'workouts', session);
+  await storage.putRecord(db, 'workouts', { ...session, finishedAt: '2026-11-16T18:12:00Z' });
+  assert.equal((await storage.readRecords(db, 'workouts'))[0].finishedAt, '2026-11-16T18:12:00Z');
+  await storage.putRecord(db, 'doses', { id: 'd1', day: '2026-11-17', medication: 'Example', dose: '1 mg' });
+  await storage.hideRecord(db, 'doses', 'd1');
+  await storage.putRecord(db, 'doses', { id: 'd1', day: '2026-11-17', medication: 'Example', dose: '2 mg' });
+  assert.equal((await storage.readRecords(db, 'doses')).length, 0);
+  await assert.rejects(storage.readRecords(db, 'entries; DROP TABLE entries'), /Unknown record type/);
+});
+
+test('repeated Health reads never duplicate samples, and Health deletions are applied', async () => {
+  const db = open();
+  await initialize(db);
+  const record = { id: 'HK-1', type: 'weight', day: '2026-11-18', value: 180, unit: 'lb', source: 'Example Scale' };
+  await storage.applyHealthChanges(db, { records: [record, { ...record, id: 'HK-2', day: '2026-11-19' }] });
+  await storage.applyHealthChanges(db, { records: [record] });
+  assert.equal((await storage.readHealthSamples(db, { types: ['weight'] })).length, 2);
+  await storage.applyHealthChanges(db, { deleted: ['HK-1'] });
+  assert.deepEqual((await storage.readHealthSamples(db)).map((item) => item.id), ['HK-2']);
+  assert.equal((await storage.readHealthSamples(db, { sinceDay: '2026-11-20' })).length, 0);
+  await storage.clearHealthSamples(db);
+  assert.equal((await storage.readHealthSamples(db)).length, 0);
 });

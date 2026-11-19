@@ -4,6 +4,11 @@ A personal food diary for iPhone and Android, built with Expo and React Native. 
 
 ## What you can do
 
+- Four tabs: **Today**, **Diary**, **Progress** and **Settings**, with a center **+** for quick actions (log food, scan, manual entry, copy yesterday).
+- Log food from recent foods or favorites in a couple of taps: pick a serving (½, 1, 1½, 2 or any amount) and save to a meal. Each reuse creates its own entry with the values used at that time.
+- Browse any date with the week strip or date picker, copy a past day's foods to today, and remove entries with Undo.
+- Set optional daily goals for calories, protein, fiber, carbs and fat. Progress shows 7- and 30-day averages using only days where the value is complete.
+
 - Log and edit meals with calories, protein, carbs, fat and fiber. Review totals by date.
 - Scan a packaged food barcode or type it in. Open Food Facts supplies the product name, brand, package size and available nutrition per 100 g, scaled to the serving weight you enter. Labels that list only kilojoules are converted to calories, and missing nutrients stay blank. Barcode lookups send the barcode to Open Food Facts. Manual logging works offline.
 - See which nutrients are missing from a day's entries, so a partial total isn't mistaken for a complete one.
@@ -15,7 +20,7 @@ A personal food diary for iPhone and Android, built with Expo and React Native. 
 
 Android phone backups don't include the diary (`allowBackup` is off), so save your own backup file:
 
-- **Save backup** writes every entry, including removal markers, to a JSON file and opens the share sheet. Save it to Files, Drive or another place you trust. It contains your food entries, so treat it as private.
+- **Save backup** writes every entry (including removal markers), favorites and goals to a JSON file and opens the share sheet. Save it to Files, Drive or another place you trust. It contains your food entries, so treat it as private.
 - **Restore backup** merges a backup into the diary on this phone. It adds missing entries and applies removals from the backup. It keeps this phone's version of entries that exist in both, and never deletes entries that are only on this phone. A Cronometer daily total and individual foods are never combined on one date. Restoring the same file twice adds nothing.
 
 ## Upgrades and the database
@@ -45,7 +50,7 @@ To publish the first release:
 2. If prompted, open [Actions repository secrets](../../settings/secrets/actions), choose **New repository secret**, and save it as `ANDROID_SIGNING_PACK`. Clear your clipboard after saving. Keep the private local backup the script identifies.
 3. Open [Android APK](../../actions/workflows/android-apk.yml) in GitHub and choose **Run workflow** on `main`. The workflow builds the standalone arm64 APK, signs and verifies it, then attaches it to the GitHub release.
 
-For subsequent releases, increase `expo.version` and `expo.android.versionCode` in `app.json` (v0.1.0 shipped with versionCode 1; v0.2.0 uses 2), and reuse the same signing secret so the APK updates in place. Before publishing, install the new APK over the previous release on a phone with diary data and confirm the entries are still there.
+For subsequent releases, increase `expo.version` and `expo.android.versionCode` in `app.json` (v0.1.0 shipped with versionCode 1, v0.2.0 with 2, v0.3.0 with 3), and reuse the same signing secret so the APK updates in place. Before publishing, install the new APK over the previous release on a phone with diary data and confirm the entries are still there.
 
 ## Build with Expo
 

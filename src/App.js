@@ -1,187 +1,707 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, AppState, BackHandler, StatusBar, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
-import { CameraView, useCameraPermissions } from 'expo-camera';
 import { getDocumentAsync } from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { randomUUID } from 'expo-crypto';
-import { importPlan, localDay, numberOrNull, overlaps, parseCronometer, validDay } from './diary';
-import { hideEntry, initialize, putEntry, readEntries, schemaVersion } from './storage';
-import { buildBackup, readBackup, restorePlan } from './backup';
-import { lookupBarcode, scaleProduct } from './barcode';
+import * as Haptics from 'expo-haptics';
+import Constants from 'expo-constants';
+import { Ionicons } from '@expo/vector-icons';
+import { useFonts, Inter_400Regular, Inter_600SemiBold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
+import { importPlan, localDay, overlaps, parseCronometer } from './diary';
+import * as storage from './storage';
+import { buildBackup, readBackup, restoreExtras, restorePlan } from './backup';
+import { copyDay, daysBetween, eatingWindow, foodKey, makeMeal, missingMacros, proteinPicks, rangeSummary, recentFoods, shiftDay, toFood, weekOf } from './foods';
+import { colors, space, touch } from './theme';
+import { Notice, Press, T, Toast } from './ui';
+import { EntrySheet, MealBuilder, Sheet } from './components';
+import { DiaryScreen, ProgressScreen, TodayScreen, workoutState } from './screens';
+import { ImportReview, RemindersCard, SettingsScreen } from './SettingsScreen';
+import LogFoodSheet from './LogFoodSheet';
+import WorkoutSheet from './WorkoutSheet';
+import { connectHealth, healthSupported } from './health';
+import { readHealthIntoDb } from './healthSync';
+import { registerBackgroundSync } from './background';
+import { BodyCard, BodyCompositionCard, DoseScheduleSheet, DoseSheet, DosesCard, HealthSettings, WeightCard } from './BodyViews';
+import { TodayDashboard } from './Dashboard';
+import { eraseServerCopy, joinPairing, leavePairing, loadPairing, pendingCount, startPairing, syncNow, syncUrl } from './syncClient';
+import { readPairingCode } from './sync';
+import { JoinSheet, PairingSheet, SyncCard } from './SyncViews';
+import { dailyTotals } from './healthData';
+import { dayTotals } from './foods';
+import { defaultRoutine, isWalk, progress as workoutProgress, startSession, walkText, weekCount } from './training';
+import { doseStatus } from './doses';
+import { allowReminders, onReminderTap, scheduleReminders } from './reminders';
+import { ExerciseHistorySheet, RoutineEditor, WalkSheet } from './TrainingViews';
+import { DayNote, NextUp, WaterQuick } from './TodayViews';
+import { EatingWindow, MacroFillSheet, MealActionsSheet, WeekSummaryCard } from './DiaryViews';
+import { weekSummary } from './summary';
 
-// Evergreen palette: see docs/DESIGN.md. Lime marks the main action and selection only.
-const colors = {
-  background: '#111B16', surface: '#192820', elevated: '#22352A', border: '#3B5245',
-  text: '#F0F6EE', secondary: '#B9C8BE', placeholder: '#8D9C91', accent: '#C6F78C', review: '#F2C477',
-};
-const labels = { kcal: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', fiber: 'Fiber' };
-const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snacks', 'Uncategorized'];
-const blank = { name: '', amount: '', kcal: '', protein: '', carbs: '', fat: '', fiber: '' };
-const round = (number) => Math.round(number * 10) / 10;
+import { shortDay } from './format';
+
 const appVersion = require('../app.json').expo.version;
-const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
+// The build number is stamped by app.config.js at build time.
+const appBuild = Constants.expoConfig?.extra?.build;
+const plural = (count, word) => count + ' ' + (count === 1 ? word : /[^aeiou]y$/.test(word) ? word.slice(0, -1) + 'ies' : word + 's');
+const tabs = [
+  { key: 'today', label: 'Today', icon: 'today' },
+  { key: 'diary', label: 'Diary', icon: 'book' },
+  { key: 'progress', label: 'Progress', icon: 'stats-chart' },
+  { key: 'settings', label: 'Settings', icon: 'settings' },
+];
 
-function Action({ children, onPress, primary = false, disabled = false, label }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={label}
-    accessibilityState={{ disabled, selected: primary }} disabled={disabled} onPress={onPress}
-    style={[styles.action, primary && styles.primary, disabled && styles.disabled]}>
-    <Text style={[styles.actionText, primary && styles.primaryText]}>{children}</Text>
-  </Pressable>;
+function TabBar({ tab, onChange, onAdd }) {
+  const insets = useSafeAreaInsets();
+  const item = (entry) => {
+    const active = tab === entry.key;
+    return <Press key={entry.key} role="tab" selected={active} label={entry.label} onPress={() => onChange(entry.key)} style={styles.tab}>
+      <Ionicons name={active ? entry.icon : entry.icon + '-outline'} size={24} color={active ? colors.accent : colors.secondary} />
+      <T variant="caption" weight={active ? 'semibold' : undefined} color={active ? colors.text : colors.secondary}>{entry.label}</T>
+    </Press>;
+  };
+  // The center button is the one lime element on every screen: it opens the quick actions.
+  return <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, space.sm) }]} accessibilityRole="tablist">
+    {tabs.slice(0, 2).map(item)}
+    <Press onPress={onAdd} label="Add" hint="Log food, scan a barcode and more" style={styles.addSlot}>
+      <View style={styles.add}><Ionicons name="add" size={30} color={colors.background} /></View>
+    </Press>
+    {tabs.slice(2).map(item)}
+  </View>;
 }
 
-function Field({ label, ...props }) {
-  return <View style={styles.field}>
-    <Text style={styles.muted}>{label}</Text>
-    <TextInput accessibilityLabel={label} placeholderTextColor={colors.placeholder}
-      style={styles.input} {...props} />
-  </View>;
+function QuickActions({ visible, onClose, actions }) {
+  return <Sheet visible={visible} onClose={onClose} title="Add">
+    <View style={styles.actions}>
+      {actions.map((action) => <Press key={action.label} onPress={action.onPress} disabled={!action.onPress}
+        label={action.label} hint={action.note} style={styles.action}>
+        <View style={styles.actionIcon}><Ionicons name={action.icon} size={26} color={action.onPress ? colors.accent : colors.secondary} /></View>
+        <T weight="semibold" style={styles.center}>{action.label}</T>
+        {action.note ? <T variant="caption" style={styles.center}>{action.note}</T> : null}
+      </Press>)}
+    </View>
+  </Sheet>;
 }
 
 function Journal() {
   const db = useSQLiteContext();
-  const [page, setPage] = useState('journal');
-  const [date, setDate] = useState(localDay);
-  const [dayInput, setDayInput] = useState(date);
+  const [tab, setTab] = useState('today');
+  const [today, setToday] = useState(localDay);
+  const [diaryDay, setDiaryDay] = useState(localDay);
   const [entries, setEntries] = useState([]);
-  const [form, setForm] = useState(blank);
-  const [meal, setMeal] = useState(meals[0]);
-  const [editing, setEditing] = useState(null);
-  const [permission, askPermission] = useCameraPermissions();
-  const [camera, setCamera] = useState(false);
-  const [barcode, setBarcode] = useState('');
-  const [product, setProduct] = useState(null);
-  const [grams, setGrams] = useState('100');
-  const [parsed, setParsed] = useState(null);
-  const [plan, setPlan] = useState(null);
+  const [favorites, setFavorites] = useState([]);
+  const [settings, setSettings] = useState({});
+  const [rangeKey, setRangeKey] = useState('7');
+  const [customRange, setCustomRange] = useState(null);
+  const [log, setLog] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [review, setReview] = useState(null);
   const [selected, setSelected] = useState({});
+  const [toast, setToast] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [workouts, setWorkouts] = useState([]);
+  const [workout, setWorkout] = useState(null);
+  const [healthRecords, setHealthRecords] = useState([]);
+  const [healthErrors, setHealthErrors] = useState({});
+  const [doses, setDoses] = useState([]);
+  const [dosing, setDosing] = useState(false);
+  const [meals, setMeals] = useState([]);
+  const [drinks, setDrinks] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [editingRoutine, setEditingRoutine] = useState(false);
+  const [exerciseView, setExerciseView] = useState(null);
+  const [walking, setWalking] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
+  const [mealTarget, setMealTarget] = useState(null);
+  const [filling, setFilling] = useState(false);
+  const [building, setBuilding] = useState(null);
+  const settingsRef = useRef({});
+  const [syncStatus, setSyncStatus] = useState({ configured: Boolean(syncUrl), paired: false, last: null, pending: 0 });
+  const [pairCode, setPairCode] = useState(null);
+  const [joining, setJoining] = useState(false);
+  const syncTimer = useRef(null);
+  const syncRunning = useRef(false);
+  // Shown only when a sync takes a while (the first one after pairing), so routine syncs don't flicker.
+  const [syncSlow, setSyncSlow] = useState(false);
+  const reloadRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
 
-  useEffect(() => {
-    let active = true;
-    readEntries(db, date).then((items) => {
-      if (active) setEntries(items.filter((item) => !item.hidden));
-    }).catch(() => { if (active) Alert.alert('Could not read the journal'); });
-    return () => { active = false; };
-  }, [db, date]);
+  const reload = useCallback(async ({ fromSync = false } = {}) => {
+    const [all, favs, prefs, sessions, health, doseList, mealList, drinkList, noteList] = await Promise.all([storage.readEntries(db),
+      storage.readFavorites(db), storage.readSettings(db), storage.readRecords(db, 'workouts'), storage.readHealthSamples(db),
+      storage.readRecords(db, 'doses'), storage.readRecords(db, 'meals'), storage.readRecords(db, 'drinks'), storage.readRecords(db, 'notes')]);
+    setMeals(mealList);
+    setDrinks(drinkList);
+    setNotes(noteList);
+    setEntries(all);
+    setWorkouts(sessions);
+    setHealthRecords(health);
+    setDoses(doseList.sort((a, b) => (a.takenAt < b.takenAt ? 1 : -1)));
+    settingsRef.current = prefs;
+    if (!fromSync) scheduleSync();
+    setFavorites(favs);
+    setSettings(prefs);
+  }, [db]);
 
-  async function run(operation) {
-    if (lock.current) return;
+  useEffect(() => {
+    reload().catch((error) => Alert.alert('Could not read the journal', error.message));
+  }, [reload]);
+  reloadRef.current = reload;
+
+  async function refreshSync() {
+    const pairing = await loadPairing().catch(() => null);
+    const row = await db.getFirstAsync("SELECT value FROM settings WHERE key = 'syncLast'");
+    setSyncStatus({ configured: Boolean(syncUrl), paired: Boolean(pairing), last: row ? JSON.parse(row.value) : null, pending: await pendingCount(db) });
+  }
+
+  // Sync runs shortly after local changes, on open, and every minute while the app is open.
+  // It never blocks saving: changes wait in the log and upload when the connection is back.
+  function scheduleSync(delay = 2500) {
+    clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(runSyncNow, delay);
+  }
+
+  async function runSyncNow({ loud = false } = {}) {
+    if (syncRunning.current) return;
+    syncRunning.current = true;
+    const slow = setTimeout(() => setSyncSlow(true), loud ? 0 : 1200);
+    try {
+      const result = await syncNow(db);
+      if (result?.pulled) await reloadRef.current({ fromSync: true });
+      if (loud) setToast({ message: result ? `Synced · ${result.pushed} sent, ${result.pulled} received` : 'Sync is off on this phone' });
+    } catch (error) {
+      if (loud) Alert.alert('Sync', error.message);
+    } finally {
+      clearTimeout(slow);
+      setSyncSlow(false);
+      syncRunning.current = false;
+      refreshSync().catch(() => {});
+    }
+  }
+
+  useEffect(() => {
+    scheduleSync(500);
+    registerBackgroundSync().catch(() => {});
+    const timer = setInterval(() => { if (AppState.currentState === 'active') runSyncNow(); }, 60_000);
+    return () => { clearInterval(timer); clearTimeout(syncTimer.current); };
+  }, []);
+
+  function startSync() {
+    run(async () => {
+      const code = await startPairing(db);
+      setPairCode(code);
+      await refreshSync();
+      runSyncNow();
+    });
+  }
+
+  function joinSync(code) {
+    readPairingCode(code);
+    run(async () => {
+      await joinPairing(db, code);
+      setJoining(false);
+      setToast({ message: 'Paired · bringing in data from your other phone' });
+      await runSyncNow({ loud: false });
+      await reload({ fromSync: true });
+    });
+  }
+
+  function leaveSync() {
+    Alert.alert('Stop syncing on this phone?', 'Data on this phone stays. The other phone keeps syncing with the server.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Stop', style: 'destructive', onPress: () => run(async () => { await leavePairing(db); await refreshSync(); }) },
+    ]);
+  }
+
+  function eraseSync() {
+    Alert.alert('Delete the synced copy?', 'The encrypted copy on the server is deleted and sync stops here. Data on each phone stays. The other phone will need to pair again.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => run(async () => { await eraseServerCopy(db); await refreshSync(); }) },
+    ]);
+  }
+
+  // Keep "Today" correct when the app comes back after midnight, and pick up new Health data.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      setToday(localDay());
+      if (settingsRef.current.healthConnected) syncHealth({ quiet: true });
+      scheduleSync(300);
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => { if (settingsRef.current.healthConnected) syncHealth({ quiet: true }); }, 800);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Incremental, read-only sync. Each type keeps its own anchor so repeated syncs never duplicate samples.
+  const syncing = useRef(false);
+  async function syncHealth({ quiet = false, ask = false } = {}) {
+    if (syncing.current) return;
+    syncing.current = true;
+    try {
+      const { errors } = await readHealthIntoDb(db, { ask });
+      setHealthErrors(errors);
+      await reload();
+      if (!quiet) setToast({ message: 'Apple Health synced' });
+    } catch (error) {
+      if (!quiet) Alert.alert('Apple Health', error.message);
+    } finally {
+      syncing.current = false;
+    }
+  }
+
+  function connect() {
+    run(async () => {
+      await connectHealth();
+      await storage.writeSetting(db, 'healthConnected', true);
+      settingsRef.current = { ...settingsRef.current, healthConnected: true };
+      await syncHealth({ ask: true });
+    });
+  }
+
+  function disconnect() {
+    Alert.alert('Disconnect Apple Health?', 'Health data stays in the Health app. Copies in this app are removed. To stop access completely, turn it off in the Health app too.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Disconnect', style: 'destructive', onPress: () => run(async () => {
+        await db.withExclusiveTransactionAsync(async (transaction) => {
+          await storage.clearHealthSamples(transaction);
+          for (const dose of doses.filter((item) => item.origin === 'health')) await storage.hideRecord(transaction, 'doses', dose.id);
+          await storage.writeSetting(transaction, 'healthConnected', false);
+          await storage.writeSetting(transaction, 'healthAnchors', {});
+        });
+        await reload();
+      }) },
+    ]);
+  }
+
+  function saveDose(values) {
+    run(async () => {
+      const dose = { id: randomUUID(), day: localDay(new Date(values.takenAt)), origin: 'manual', ...values };
+      await storage.putRecord(db, 'doses', dose);
+      await reload();
+      setDosing(false);
+      setToast({ message: `Logged ${dose.medication}`, action: 'Undo', onAction: async () => {
+        await storage.hideRecord(db, 'doses', dose.id);
+        await reload();
+      } });
+    });
+  }
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (tab !== 'today') {
+        setTab('today');
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [tab]);
+
+  async function run(task) {
+    if (lock.current) return undefined;
     lock.current = true;
     setBusy(true);
     try {
-      await operation();
+      return await task();
     } catch (error) {
       Alert.alert('Nutrition Journal', error.message);
+      return undefined;
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
 
-  async function refresh() {
-    setEntries((await readEntries(db, date)).filter((item) => !item.hidden));
-  }
-
-  function changeDay(day) {
-    if (!validDay(day)) {
-      setDayInput(date);
-      Alert.alert('Enter a date in YYYY-MM-DD format.');
-      return;
+  const visible = useMemo(() => entries.filter((entry) => !entry.hidden), [entries]);
+  const onDay = (day) => visible.filter((entry) => entry.day === day);
+  const goals = settings.goals ?? {};
+  const recents = useMemo(() => recentFoods(entries), [entries]);
+  const favoriteKeys = useMemo(() => new Set(favorites.map((food) => food.key)), [favorites]);
+  const week = useMemo(() => new Set(weekOf(diaryDay)), [diaryDay]);
+  // Progress range: a preset, everything since the first entry or weigh-in, or any two dates.
+  const range = useMemo(() => {
+    if (rangeKey === 'custom' && customRange) return { key: 'custom', ...customRange };
+    if (rangeKey === 'all' || rangeKey === 'custom') {
+      const first = [...visible.map((entry) => entry.day), ...healthRecords.filter((record) => record.type === 'weight').map((record) => record.day)]
+        .reduce((min, day) => (day < min ? day : min), today);
+      return { key: rangeKey, from: rangeKey === 'custom' ? shiftDay(today, -29) : first, to: today };
     }
-    if (day !== date) setEntries([]);
-    setDate(day);
-    setDayInput(day);
+    return { key: rangeKey, from: shiftDay(today, -(Number(rangeKey) - 1)), to: today };
+  }, [rangeKey, customRange, visible, healthRecords, today]);
+  const rangeDays = useMemo(() => daysBetween(range.from, range.to), [range]);
+  const progress = useMemo(() => rangeSummary(visible, rangeDays), [visible, rangeDays]);
+  const todayTotals = dayTotals(onDay(today));
+
+  // iOS drops a sheet presented while another is still closing, so wait for the detail sheet to go.
+  function afterSheet(task) {
+    if (!open && !adding) return task();
+    setOpen(null);
+    setAdding(false);
+    setTimeout(task, 400);
   }
 
-  function stepDay(delta) {
-    const next = new Date(date + 'T12:00:00Z');
-    next.setUTCDate(next.getUTCDate() + delta);
-    changeDay(next.toISOString().slice(0, 10));
-  }
+  const routine = settings.routine ?? defaultRoutine;
+  const strength = useMemo(() => workouts.filter((session) => !isWalk(session)), [workouts]);
+  const walks = useMemo(() => workouts.filter(isWalk), [workouts]);
+  const todaySession = strength.find((session) => session.day === today && session.routineId === routine.id);
+  const trainingWeek = weekCount(strength, routine, today);
+  const doseSchedule = settings.doseSchedule ?? null;
+  const doseNow = doseSchedule ? { ...doseStatus(doseSchedule, doses), schedule: doseSchedule } : null;
+  const reminderChoices = settings.reminders ?? {};
 
-  function openFood(item = null) {
-    setEditing(item?.id ?? null);
-    setForm(item ? Object.fromEntries(Object.keys(blank).map((key) => [key, String(item[key] ?? '')])) : blank);
-    setMeal(item?.meal ?? meals[0]);
-    setBarcode('');
-    setProduct(null);
-    setGrams('100');
-    setPage('food');
-  }
+  // Reminders are rescheduled whenever the routine, dose schedule or this phone's choices change.
+  useEffect(() => {
+    scheduleReminders({ routine, doseSchedule, choices: reminderChoices }).catch(() => {});
+  }, [JSON.stringify([routine, doseSchedule, reminderChoices])]);
+  const reminderTap = useRef(null);
+  reminderTap.current = (target) => {
+    if (target === 'workout') openWorkout();
+    if (target === 'dose') { setTab('today'); if (!doseNow?.needsLog) setDosing(true); }
+  };
+  useEffect(() => onReminderTap((target) => reminderTap.current?.(target)), []);
 
-  function saveFood(allowSimilar = false) {
+  function setReminder(kind, on) {
     run(async () => {
-      if (product && !editing && !numberOrNull(grams)) throw new Error('Enter a positive serving weight.');
-      const name = form.name.trim();
-      if (!name) throw new Error('Enter a food name.');
-      const nutrition = Object.fromEntries(Object.keys(labels).map((key) => [key, numberOrNull(form[key])]));
-      const previous = editing ? entries.find((item) => item.id === editing) : null;
-      const entry = { ...nutrition, id: editing ?? randomUUID(), name, day: date, meal,
-        amount: form.amount.trim(), time: '', source: 'manual',
-        ...(product ? { barcode: product.barcode, brand: product.brand } : {}),
-        ...(previous?.barcode ? { barcode: previous.barcode, brand: previous.brand } : {}) };
-      const current = (await readEntries(db, date)).filter((item) => !item.hidden && item.id !== editing);
-      if (current.some((item) => item.source === 'summary')) {
-        throw new Error('Remove the Cronometer daily total before logging foods for this date.');
-      }
-      if (!allowSimilar && current.some((item) => overlaps(item, entry))) {
-        Alert.alert('Similar food already logged', 'Add this as a separate serving?', [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Add serving', onPress: () => saveFood(true) },
-        ]);
+      if (on && !(await allowReminders())) {
+        Alert.alert('Notifications are off', 'Allow notifications for NutriJournal in your phone\'s Settings to get reminders.');
         return;
       }
-      await putEntry(db, entry);
-      await refresh();
-      setPage('journal');
+      await storage.writeSetting(db, 'reminders', { ...reminderChoices, [kind]: on });
+      await reload();
     });
   }
 
-  function remove(item) {
-    Alert.alert('Remove entry?', item.name, [
+  function saveRoutine(next) {
+    run(async () => {
+      await storage.writeSetting(db, 'routine', next);
+      await reload();
+      setEditingRoutine(false);
+      setToast({ message: 'Routine saved' });
+    });
+  }
+
+  function resetRoutine() {
+    run(async () => {
+      await db.runAsync("DELETE FROM settings WHERE key = 'routine'");
+      await storage.writeSetting(db, 'routine', defaultRoutine);
+      await reload();
+      setEditingRoutine(false);
+    });
+  }
+
+  function saveWalk(walk) {
+    run(async () => {
+      await storage.putRecord(db, 'workouts', walk);
+      await reload();
+      setWalking(false);
+      setToast({ message: `Walk saved · ${walkText(walk)}`, action: 'Undo', onAction: async () => {
+        await storage.hideRecord(db, 'workouts', walk.id);
+        await reload();
+      } });
+    });
+  }
+
+  function saveDoseSchedule(value) {
+    run(async () => {
+      await storage.writeSetting(db, 'doseSchedule', value);
+      await reload();
+      setScheduling(false);
+    });
+  }
+
+  function removeDoseSchedule() {
+    run(async () => {
+      await db.runAsync("DELETE FROM settings WHERE key = 'doseSchedule'");
+      await storage.writeSetting(db, 'doseSchedule', null);
+      await reload();
+      setScheduling(false);
+    });
+  }
+
+  // One tap when the scheduled dose is taken: the schedule's medication and dose, now.
+  function takenNow() {
+    if (!doseSchedule) return;
+    saveDose({ medication: doseSchedule.medication, dose: doseSchedule.dose, site: '', notes: '', takenAt: new Date().toISOString() });
+  }
+
+  const drinksToday = drinks.filter((drink) => drink.day === today);
+  const waterToday = (dailyTotals(healthRecords, 'water').get(today)?.value ?? 0) + drinksToday.reduce((sum, drink) => sum + drink.ml, 0) || null;
+  function addWater(ml) {
+    run(async () => {
+      const drink = { id: randomUUID(), day: today, ml, at: new Date().toISOString() };
+      await storage.putRecord(db, 'drinks', drink);
+      await reload();
+      Haptics.selectionAsync().catch(() => {});
+    });
+  }
+  function undoWater() {
+    const last = [...drinksToday].sort((a, b) => (a.at < b.at ? 1 : -1))[0];
+    if (!last) return;
+    run(async () => { await storage.hideRecord(db, 'drinks', last.id); await reload(); });
+  }
+
+  const noteFor = (day) => notes.find((note) => note.day === day) ?? null;
+  function saveNote(day, text) {
+    run(async () => {
+      if (text) await storage.putRecord(db, 'notes', { id: 'note-' + day, day, text, updatedAt: new Date().toISOString() });
+      else if (noteFor(day)) await storage.hideRecord(db, 'notes', 'note-' + day);
+      await reload();
+    });
+  }
+
+  // Opens today's session, creating it on first start. Every change is saved at once so closing the app keeps it.
+  function openWorkout() {
+    afterSheet(() => run(async () => {
+      if (todaySession) return setWorkout(todaySession);
+      const session = startSession(routine, { id: randomUUID(), day: today, startedAt: new Date().toISOString() });
+      await storage.putRecord(db, 'workouts', session);
+      setWorkouts((list) => [session, ...list]);
+      setWorkout(session);
+    }));
+  }
+
+  function changeWorkout(session) {
+    setWorkout(session);
+    setWorkouts((list) => list.map((item) => item.id === session.id ? session : item));
+    storage.putRecord(db, 'workouts', session).catch((error) => Alert.alert('Could not save the workout', error.message));
+  }
+
+  function finishWorkout() {
+    run(async () => {
+      const finished = { ...workout, finishedAt: workout.finishedAt ?? new Date().toISOString() };
+      await storage.putRecord(db, 'workouts', finished);
+      await reload();
+      setWorkout(null);
+      const { done, total } = workoutProgress(finished);
+      setToast({ message: `Workout saved · ${done} of ${total} exercises` });
+    });
+  }
+
+  function discardWorkout() {
+    run(async () => {
+      await storage.hideRecord(db, 'workouts', workout.id);
+      await reload();
+      setWorkout(null);
+    });
+  }
+
+  // Quick actions log to the date on screen: the Diary's date there, otherwise today.
+  const targetDay = tab === 'diary' ? diaryDay : today;
+  const yesterday = shiftDay(today, -1);
+  const quickActions = [
+    { label: 'Log food', icon: 'restaurant-outline', onPress: () => startLog(targetDay) },
+    { label: 'Scan food', icon: 'barcode-outline', onPress: () => startLog(targetDay, undefined, { mode: 'scan' }) },
+    { label: 'Manual entry', icon: 'create-outline', onPress: () => startLog(targetDay, undefined, { mode: 'manual' }) },
+    { label: 'Copy yesterday', icon: 'copy-outline', onPress: onDay(yesterday).some((entry) => entry.source !== 'summary')
+      ? () => afterSheet(() => copyToToday(yesterday)) : undefined, note: onDay(yesterday).length ? undefined : 'Nothing yesterday' },
+    { label: todaySession && !todaySession.finishedAt ? 'Continue workout' : 'Workout', icon: 'barbell-outline', onPress: openWorkout },
+    { label: 'Medication dose', icon: 'medical-outline', onPress: () => afterSheet(() => (doseNow?.needsLog ? takenNow() : setDosing(true))),
+      note: doseNow?.needsLog ? 'Due now' : undefined },
+    { label: 'Water 250 mL', icon: 'water-outline', onPress: () => afterSheet(() => addWater(250)) },
+    { label: 'Log a walk', icon: 'walk-outline', onPress: () => afterSheet(() => setWalking(true)) },
+    healthSupported && settings.healthConnected
+      ? { label: 'Sync Health', icon: 'heart-outline', onPress: () => afterSheet(() => syncHealth()) }
+      : { label: 'Weigh-in', icon: 'scale-outline', note: healthSupported ? 'Connect Apple Health' : 'From your iPhone soon' },
+  ];
+
+  function startLog(day, meal, extra = {}) {
+    if (onDay(day).some((entry) => entry.source === 'summary')) {
+      Alert.alert('Daily total on this date', 'This date uses a Cronometer daily total. Remove it in the Diary before logging individual foods.');
+      return;
+    }
+    afterSheet(() => setLog({ day, meal: meal ?? defaultMeal(), ...extra }));
+  }
+
+  // Asks before saving a food that looks like one already logged. Resolves true once saved.
+  function confirmSimilar(name) {
+    return new Promise((resolve) => Alert.alert('Similar food already logged', `${name} is already in this meal. Add another serving?`, [
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+      { text: 'Add serving', onPress: () => resolve(true) },
+    ], { cancelable: true, onDismiss: () => resolve(false) }));
+  }
+
+  // Foods logged for today get the time they were logged, for the eating window. Imported and edited times stay.
+  const stampTime = (entry) => (entry.day === localDay(new Date()) && !entry.time
+    ? { ...entry, time: new Date().toTimeString().slice(0, 5) } : entry);
+
+  async function saveEntry(original, { editing }) {
+    const entry = editing ? original : stampTime(original);
+    const current = (await storage.readEntries(db, entry.day)).filter((item) => !item.hidden && item.id !== entry.id);
+    if (current.some((item) => item.source === 'summary')) {
+      throw new Error('This date uses a Cronometer daily total. Remove it before logging foods.');
+    }
+    if (!editing && current.some((item) => overlaps(item, entry)) && !(await confirmSimilar(entry.name))) return false;
+    await storage.putEntry(db, entry);
+    await reload();
+    setLog(null);
+    setToast({ message: editing ? 'Changes saved' : `Saved ${entry.name} to ${entry.meal}${entry.day === today ? '' : ' · ' + shortDay(entry.day)}` });
+    return true;
+  }
+
+  // Logs every food of a saved meal at once. Resolves true once saved.
+  async function saveMany(logged, name) {
+    const items = logged.map(stampTime);
+    const day = items[0]?.day;
+    const current = (await storage.readEntries(db, day)).filter((item) => !item.hidden);
+    if (current.some((item) => item.source === 'summary')) throw new Error('This date uses a Cronometer daily total. Remove it before logging foods.');
+    await db.withExclusiveTransactionAsync(async (transaction) => {
+      for (const item of items) await storage.putEntry(transaction, item);
+    });
+    await reload();
+    setLog(null);
+    setToast({ message: `Logged ${name} · ${plural(items.length, 'food')}`, action: 'Undo', onAction: async () => {
+      await db.withExclusiveTransactionAsync(async (transaction) => {
+        for (const item of items) await storage.hideEntry(transaction, item.id);
+      });
+      await reload();
+    } });
+    return true;
+  }
+
+  function saveMeal(name, chosen) {
+    const saved = makeMeal(name, chosen, { id: randomUUID(), day: today });
+    run(async () => {
+      await storage.putRecord(db, 'meals', saved);
+      await reload();
+      setBuilding(null);
+      setToast({ message: `Saved ${saved.name} · find it under Meals in Log food` });
+    });
+  }
+
+  function deleteMeal(saved) {
+    Alert.alert(`Delete ${saved.name}?`, 'Foods you already logged from it stay in your diary.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => run(async () => {
-        await hideEntry(db, item.id);
-        await refresh();
+      { text: 'Delete', style: 'destructive', onPress: () => run(async () => {
+        await storage.hideRecord(db, 'meals', saved.id);
+        await reload();
+        setLog(null);
       }) },
     ]);
   }
 
-  function findProduct(code) {
-    setCamera(false);
-    setBarcode(code);
-    setProduct(null);
+  function remove(entry) {
     run(async () => {
-      const result = await lookupBarcode(code);
-      setProduct(result);
-      setGrams('100');
-      setForm({ ...blank, name: result.name, amount: '100 g', ...scaleProduct(result, 100) });
+      await storage.hideEntry(db, entry.id);
+      await reload();
+      setOpen(null);
+      setToast({ message: `Removed ${entry.name}`, action: 'Undo', onAction: async () => {
+        await storage.unhideEntry(db, entry.id);
+        await reload();
+        setToast({ message: `Restored ${entry.name}` });
+      } });
     });
   }
 
-  function updateGrams(value) {
-    setGrams(value);
-    try {
-      const quantity = numberOrNull(value);
-      if (!quantity) throw new Error();
-      setForm((previous) => ({ ...previous, amount: quantity + ' g', ...scaleProduct(product, quantity) }));
-    } catch {
-      setForm((previous) => ({ ...previous, ...Object.fromEntries(Object.keys(labels).map((key) => [key, ''])), amount: '' }));
-    }
+  function toggleFavorite(entry) {
+    run(async () => {
+      const key = foodKey(entry);
+      if (favoriteKeys.has(key)) await storage.removeFavorite(db, key);
+      else await storage.putFavorite(db, { ...toFood(entry), key });
+      await reload();
+    });
+  }
+
+  function copyMeal(group, toDay) {
+    const copies = copyDay(group.entries, { day: toDay, makeId: randomUUID });
+    setMealTarget(null);
+    run(async () => {
+      if (onDay(toDay).some((entry) => entry.source === 'summary')) throw new Error('That date uses a Cronometer daily total.');
+      await db.withExclusiveTransactionAsync(async (transaction) => {
+        for (const entry of copies) await storage.putEntry(transaction, entry);
+      });
+      await reload();
+      setToast({ message: `Copied ${group.meal} to ${toDay === today ? 'today' : shortDay(toDay)}`, action: 'Undo', onAction: async () => {
+        await db.withExclusiveTransactionAsync(async (transaction) => {
+          for (const entry of copies) await storage.hideEntry(transaction, entry.id);
+        });
+        await reload();
+      } });
+    });
+  }
+
+  function moveMeal(group, day, meal) {
+    setMealTarget(null);
+    run(async () => {
+      await db.withExclusiveTransactionAsync(async (transaction) => {
+        for (const entry of group.entries) await storage.putEntry(transaction, { ...entry, meal });
+      });
+      await reload();
+      setToast({ message: `Moved ${plural(group.entries.length, 'food')} to ${meal}`, action: 'Undo', onAction: async () => {
+        await db.withExclusiveTransactionAsync(async (transaction) => {
+          for (const entry of group.entries) await storage.putEntry(transaction, entry);
+        });
+        await reload();
+      } });
+    });
+  }
+
+  function removeMeal(group, day) {
+    setMealTarget(null);
+    Alert.alert(`Remove ${group.meal}?`, `${plural(group.entries.length, 'food')} on ${shortDay(day)} will be removed. You can undo right after.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => run(async () => {
+        await db.withExclusiveTransactionAsync(async (transaction) => {
+          for (const entry of group.entries) await storage.hideEntry(transaction, entry.id);
+        });
+        await reload();
+        setToast({ message: `Removed ${group.meal}`, action: 'Undo', onAction: async () => {
+          await db.withExclusiveTransactionAsync(async (transaction) => {
+            for (const entry of group.entries) await storage.unhideEntry(transaction, entry.id);
+          });
+          await reload();
+        } });
+      }) },
+    ]);
+  }
+
+  const macroGaps = useMemo(() => missingMacros(visible), [visible]);
+  function applyMacros(updated) {
+    setFilling(false);
+    run(async () => {
+      await db.withExclusiveTransactionAsync(async (transaction) => {
+        for (const entry of updated) await storage.putEntry(transaction, entry);
+      });
+      await reload();
+      setToast({ message: `Filled in macros for ${plural(updated.length, 'entry')}` });
+    });
+  }
+
+  function copyToToday(from = diaryDay) {
+    const source = onDay(from);
+    const copies = copyDay(source, { day: today, makeId: randomUUID });
+    if (!copies.length) return;
+    Alert.alert(`Copy ${plural(copies.length, 'food')} to today?`, 'Each copy is a new entry in the same meal. The original day is unchanged.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Copy', onPress: () => run(async () => {
+        if (onDay(today).some((entry) => entry.source === 'summary')) throw new Error('Today uses a Cronometer daily total.');
+        await db.withExclusiveTransactionAsync(async (transaction) => {
+          for (const entry of copies) await storage.putEntry(transaction, entry);
+        });
+        await reload();
+        setToast({ message: `Copied ${plural(copies.length, 'food')} to today`, action: 'Undo', onAction: async () => {
+          await db.withExclusiveTransactionAsync(async (transaction) => {
+            for (const entry of copies) await storage.hideEntry(transaction, entry.id);
+          });
+          await reload();
+        } });
+      }) },
+    ]);
   }
 
   // Reads a picked file, then deletes the app's cached copy. Returns null if canceled.
-  async function pickText(kind) {
+  async function pickText(kind, limit = 15_000_000) {
     const result = await getDocumentAsync({ copyToCacheDirectory: true });
     if (result.canceled) return null;
     const asset = result.assets[0];
     const file = new File(asset.uri);
     try {
-      if ((asset.size ?? file.size) > 15_000_000) throw new Error('Choose a ' + kind + ' smaller than 15 MB.');
+      if ((asset.size ?? file.size) > limit) throw new Error(`Choose a ${kind} smaller than ${Math.round(limit / 1_000_000)} MB.`);
       return await file.text();
     } finally {
       if (file.exists) file.delete();
@@ -192,22 +712,38 @@ function Journal() {
     run(async () => {
       const source = await pickText('CSV');
       if (source === null) return;
-      const data = parseCronometer(source);
-      setParsed(data);
-      setPlan(importPlan(data.items, await readEntries(db)));
+      const parsed = parseCronometer(source);
       setSelected({});
-      setPage('import');
+      setReview({ parsed, plan: importPlan(parsed.items, await storage.readEntries(db)) });
+    });
+  }
+
+  function finishImport() {
+    run(async () => {
+      let saved = 0;
+      await db.withExclusiveTransactionAsync(async (transaction) => {
+        const latest = importPlan(review.parsed.items, await storage.readEntries(transaction));
+        const items = [...latest.additions, ...latest.updates,
+          ...latest.review.filter(({ item, canAdd }) => canAdd && selected[item.id]).map(({ item }) => item)];
+        for (const item of items) await storage.putEntry(transaction, item);
+        saved = items.length;
+      });
+      await reload();
+      setReview(null);
+      setToast({ message: `Import complete · ${plural(saved, 'entry')} saved or updated` });
     });
   }
 
   function exportBackup() {
     run(async () => {
       if (!(await isAvailableAsync())) throw new Error('Sharing is unavailable on this device.');
-      const entries = await readEntries(db);
       const file = new File(Paths.cache, 'nutrition-journal-backup-' + localDay() + '.json');
       if (file.exists) file.delete();
       file.create();
-      await file.write(buildBackup(entries, { appVersion, schemaVersion }));
+      await file.write(buildBackup(await storage.readEntries(db), {
+        appVersion, schemaVersion: storage.schemaVersion, favorites: await storage.readFavorites(db),
+        settings: await storage.readSettings(db), workouts: await storage.readRecords(db, 'workouts'),
+        doses: await storage.readRecords(db, 'doses'), health: await storage.readHealthSamples(db), meals: await storage.readRecords(db, 'meals') }));
       // The copy stays in the app's private cache until the next backup replaces it,
       // because some share targets read the file after the share sheet closes.
       await shareAsync(file.uri, { mimeType: 'application/json', UTI: 'public.json', dialogTitle: 'Save diary backup' });
@@ -216,14 +752,20 @@ function Journal() {
 
   function chooseRestore() {
     run(async () => {
-      const source = await pickText('backup');
+      // Backups carry Apple Health history, which grows over time.
+      const source = await pickText('backup', 80_000_000);
       if (source === null) return;
       const backup = readBackup(source);
-      const preview = restorePlan(backup, await readEntries(db));
+      const preview = restorePlan(backup, await storage.readEntries(db));
+      const extras = restoreExtras(backup, { favorites: await storage.readFavorites(db), settings: await storage.readSettings(db),
+        workouts: await storage.readRecords(db, 'workouts'), doses: await storage.readRecords(db, 'doses'), meals: await storage.readRecords(db, 'meals') });
       const lines = [
         plural(preview.add.filter((entry) => !entry.hidden).length, 'entry') + ' to add',
         plural(preview.hide.length, 'entry') + ' removed in the backup',
         plural(preview.unchanged, 'entry') + ' already on this phone (kept as is)',
+        plural(extras.favorites.length, 'favorite') + ' to add',
+        plural(extras.workouts.length, 'workout') + ', ' + plural(extras.doses.length, 'dose') + ' and ' + plural(extras.meals.length, 'saved meal') + ' to add',
+        plural(extras.health.length, 'Apple Health sample') + ' to copy',
       ];
       if (preview.conflicts.length) lines.push(plural(preview.conflicts.length, 'entry') + ' skipped: daily total and foods on the same date');
       Alert.alert('Restore backup from ' + (backup.exportedAt ?? '').slice(0, 10) + '?', lines.join('\n') +
@@ -232,191 +774,157 @@ function Journal() {
         { text: 'Restore', onPress: () => run(async () => {
           let result;
           await db.withExclusiveTransactionAsync(async (transaction) => {
-            result = restorePlan(backup, await readEntries(transaction));
-            for (const entry of result.add) await putEntry(transaction, entry);
-            for (const entry of result.hide) await hideEntry(transaction, entry.id);
+            result = restorePlan(backup, await storage.readEntries(transaction));
+            const more = restoreExtras(backup, { favorites: await storage.readFavorites(transaction),
+              settings: await storage.readSettings(transaction), workouts: await storage.readRecords(transaction, 'workouts'),
+              doses: await storage.readRecords(transaction, 'doses'), meals: await storage.readRecords(transaction, 'meals') });
+            for (const item of more.meals) await storage.putRecord(transaction, 'meals', item);
+            for (const item of more.workouts) await storage.putRecord(transaction, 'workouts', item);
+            for (const item of more.doses) await storage.putRecord(transaction, 'doses', item);
+            await storage.applyHealthChanges(transaction, { records: more.health });
+            // A phone without Apple Health shows where its Health data came from and how fresh it is.
+            if (!healthSupported && more.health.length) {
+              await storage.writeSetting(transaction, 'healthCopiedFrom', { exportedAt: backup.exportedAt, samples: more.health.length });
+            }
+            for (const entry of result.add) await storage.putEntry(transaction, entry);
+            for (const entry of result.hide) await storage.hideEntry(transaction, entry.id);
+            for (const food of more.favorites) await storage.putFavorite(transaction, food, food.createdAt);
+            for (const [key, value] of Object.entries(more.settings)) await storage.writeSetting(transaction, key, value);
           });
-          await refresh();
-          Alert.alert('Restore complete', plural(result.add.filter((entry) => !entry.hidden).length, 'entry') + ' added, '
-            + plural(result.hide.length, 'entry') + ' removed.');
+          await reload();
+          setToast({ message: `Restore complete · ${plural(result.add.filter((entry) => !entry.hidden).length, 'entry')} added` });
         }) },
       ]);
     });
   }
 
-  function finishImport() {
-    run(async () => {
-      let saved = 0;
-      await db.withExclusiveTransactionAsync(async (transaction) => {
-        const latest = importPlan(parsed.items, await readEntries(transaction));
-        const items = [...latest.additions, ...latest.updates,
-          ...latest.review.filter(({ item, canAdd }) => canAdd && selected[item.id]).map(({ item }) => item)];
-        for (const item of items) await putEntry(transaction, item);
-        saved = items.length;
-      });
-      await refresh();
-      setPage('journal');
-      Alert.alert('Import complete', saved + ' entries saved or updated.');
-    });
-  }
-
-  const totals = Object.keys(labels).map((key) => {
-    const values = entries.map((item) => item[key]).filter((value) => value != null);
-    return [key, values.length ? round(values.reduce((total, value) => total + value, 0)) : '—'];
-  });
-  const missing = Object.keys(labels)
-    .map((key) => [key, entries.filter((item) => item[key] == null).length])
-    .filter(([, count]) => count > 0);
-  return <SafeAreaView style={styles.safe}>
-    <StatusBar barStyle="light-content" />
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.screen}>
-      <Text style={styles.title}>{page === 'journal' ? 'Nutrition Journal' : page === 'food' ? 'Log food' : 'Review import'}</Text>
-      {busy && <ActivityIndicator color={colors.accent} accessibilityLabel="Working" />}
-      {page === 'journal' && <>
-        <View style={styles.row}>
-          <Action label="Previous day" onPress={() => stepDay(-1)} disabled={busy}>‹</Action>
-          <View style={styles.grow}><Field label="Diary date" value={dayInput} onChangeText={setDayInput}
-            onSubmitEditing={() => changeDay(dayInput)} editable={!busy} /></View>
-          <Action label="Next day" onPress={() => stepDay(1)} disabled={busy}>›</Action>
-        </View>
-        <View style={styles.card}>
-          <Text style={styles.muted}>Calories logged</Text>
-          <Text style={styles.total}>{totals[0][1]} <Text style={styles.muted}>kcal</Text></Text>
-          <View style={styles.metrics}>
-            {totals.slice(1).map(([key, value]) => <View key={key}>
-              <Text style={styles.entry}>{value}{value !== '—' && ' g'}</Text>
-              <Text style={styles.muted}>{labels[key]}</Text>
-            </View>)}
-          </View>
-          {missing.length > 0 && <Text style={styles.warn}>
-            Partial totals. Missing {missing.map(([key, count]) => labels[key].toLowerCase() + ' in '
-              + count + ' of ' + plural(entries.length, 'entry')).join(', ')}.
-          </Text>}
-        </View>
-        <View style={styles.row}>
-          <Action primary onPress={() => openFood()} disabled={busy}>Log food</Action>
-          <Action onPress={chooseImport} disabled={busy}>Import Cronometer</Action>
-        </View>
-        {!entries.length && <Text style={styles.muted}>No food logged for this date.</Text>}
-        {entries.map((item) => <View key={item.id} style={styles.card}>
-          <Text style={styles.entry}>{item.name}</Text>
-          <Text style={styles.muted}>{[item.brand, item.meal, item.time, item.amount,
-            item.kcal == null ? null : round(item.kcal) + ' kcal',
-            item.source === 'manual' ? null : 'Cronometer'].filter(Boolean).join(' · ')}</Text>
-          <View style={styles.row}>
-            {item.source === 'manual' && <Action disabled={busy} onPress={() => openFood(item)}>Edit</Action>}
-            <Action disabled={busy} onPress={() => remove(item)}>Remove</Action>
-          </View>
-        </View>)}
-        <View style={styles.card}>
-          <Text style={styles.entry}>Backup</Text>
-          <Text style={styles.muted}>Phone backups don't include this diary. Save a backup file somewhere you trust, such as Files or Drive. It contains your food entries.</Text>
-          <View style={styles.row}>
-            <Action disabled={busy} onPress={exportBackup}>Save backup</Action>
-            <Action disabled={busy} onPress={chooseRestore}>Restore backup</Action>
-          </View>
-          <Text style={styles.muted}>Version {appVersion}</Text>
-        </View>
-      </>}
-      {page === 'food' && <>
-        <Text style={styles.muted}>{date}</Text>
-        {!editing && <View style={styles.card}>
-          <Field label="Barcode" value={barcode} onChangeText={setBarcode} keyboardType="number-pad" />
-          <View style={styles.row}>
-            <Action disabled={busy} onPress={() => run(async () => {
-              const access = permission?.granted ? permission : await askPermission();
-              if (!access.granted) throw new Error('Enable camera permission or enter the barcode manually.');
-              setCamera(true);
-            })}>Scan barcode</Action>
-            <Action disabled={busy || !barcode.trim()} onPress={() => findProduct(barcode.trim())}>Look up</Action>
-          </View>
-          {product && <><Text style={styles.entry}>{product.name}</Text>
-            <Text style={styles.muted}>{[product.brand, product.quantity,
-              product.servingSize && 'serving ' + product.servingSize].filter(Boolean).join(' · ') || 'No brand or package size listed'}</Text>
-            {product.otherNames.length > 0 && <Text style={styles.muted}>Also labeled: {product.otherNames.join(' / ')}</Text>}
-            <Text style={styles.muted}>Open Food Facts · Values per 100 g · Check the package label</Text>
-            {product.kcalFromKj && <Text style={styles.warn}>Calories converted from kilojoules on the label.</Text>}
-            {Object.keys(labels).some((key) => product.per100g[key] === undefined) &&
-              <Text style={styles.warn}>Missing: {Object.keys(labels).filter((key) => product.per100g[key] === undefined)
-                .map((key) => labels[key].toLowerCase()).join(', ')}. Add them from the label or leave blank.</Text>}
-            <Field label="Serving weight (g)" keyboardType="decimal-pad" value={grams} onChangeText={updateGrams} /></>}
-        </View>}
-        <Text style={styles.muted}>Meal</Text>
-        <View style={styles.wrap}>
-          {meals.map((value) => <Action key={value} primary={value === meal} onPress={() => setMeal(value)}>{value}</Action>)}
-        </View>
-        <Field label="Food name" value={form.name} onChangeText={(name) => setForm({ ...form, name })} />
-        <Field label="Amount" value={form.amount} onChangeText={(amount) => setForm({ ...form, amount })} />
-        <View style={styles.wrap}>
-          {Object.entries(labels).map(([key, label]) => <View key={key} style={styles.nutrient}>
-            <Field label={label + (key === 'kcal' ? ' (kcal)' : ' (g)')} value={form[key]}
-              onChangeText={(value) => setForm({ ...form, [key]: value })} keyboardType="decimal-pad" />
-          </View>)}
-        </View>
-        <View style={styles.row}>
-          <Action primary disabled={busy} onPress={() => saveFood()}>Save food</Action>
-          <Action disabled={busy} onPress={() => setPage('journal')}>Cancel</Action>
-        </View>
-      </>}
-      {page === 'import' && <>
-        <Text style={styles.muted}>{plan.additions.length} new · {plan.updates.length} updates · {plan.unchanged} already imported · {parsed.skipped} invalid rows</Text>
-        {parsed.summary && <Text style={styles.muted}>Daily totals cover the entire date. Dates with existing entries are skipped.</Text>}
-        {plan.additions.some((item) => item.kcal == null) &&
-          <Text style={styles.muted}>Some servings have no calorie data in this export.</Text>}
-        {plan.review.map(({ item, reason, canAdd }) => <View key={item.id} style={styles.card}>
-          <Text style={styles.entry}>{item.name}</Text>
-          <Text style={styles.muted}>{[item.day, item.meal, item.time, item.amount, reason].filter(Boolean).join(' · ')}</Text>
-          {canAdd && <Action primary={Boolean(selected[item.id])} onPress={() =>
-            setSelected({ ...selected, [item.id]: !selected[item.id] })}>
-            {selected[item.id] ? 'Separate serving selected' : 'Include as separate serving'}
-          </Action>}
-        </View>)}
-        <View style={styles.row}>
-          <Action primary disabled={busy} onPress={finishImport}>Confirm import</Action>
-          <Action disabled={busy} onPress={() => setPage('journal')}>Cancel</Action>
-        </View>
-      </>}
-    </ScrollView>
-    <Modal visible={camera} onRequestClose={() => setCamera(false)} animationType="slide">
-      <SafeAreaView style={styles.safe}>
-        {camera && <CameraView style={styles.grow} barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'itf14'] }}
-          onBarcodeScanned={lock.current ? undefined : ({ data }) => findProduct(data)} />}
-        <Action onPress={() => setCamera(false)}>Close scanner</Action>
-      </SafeAreaView>
-    </Modal>
+  return <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+    <StatusBar barStyle="light-content" backgroundColor={colors.background} />
+    <View style={styles.grow}>
+      {tab === 'today' && <TodayScreen day={today} entries={onDay(today)} goals={goals} onOpen={setOpen}
+        onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })}
+        onSetGoals={() => setTab('settings')} onSaveMeal={setBuilding} onMealMenu={(group) => setMealTarget({ group, day: today })}
+        workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }}
+        dashboard={<TodayDashboard totals={dayTotals(onDay(today))} goals={goals} empty={!onDay(today).length}
+          water={waterToday} waterGoal={settings.bodyGoals?.water}
+          onSetGoals={() => setTab('settings')} />}
+        next={<NextUp protein={goals.protein ? { goal: goals.protein, eaten: todayTotals.protein.value ?? 0,
+            left: goals.protein - (todayTotals.protein.value ?? 0) } : null}
+          picks={proteinPicks(recents)} dose={doseNow} workout={workoutState(routine, today, todaySession)}
+          onPick={(food) => startLog(today, undefined, { food })} onTaken={takenNow} onWorkout={openWorkout} />}
+        water={<WaterQuick logged={drinksToday.reduce((sum, drink) => sum + drink.ml, 0) || null}
+          fromHealth={dailyTotals(healthRecords, 'water').get(today)?.value ?? null} goal={settings.bodyGoals?.water}
+          onAdd={addWater} onUndo={undoWater} />}
+        note={<DayNote note={noteFor(today)} onSave={(text) => saveNote(today, text)} />}
+        body={<BodyCard day={today} records={healthRecords} doses={doses} connected={Boolean(settings.healthConnected)}
+          supported={healthSupported} copied={settings.healthCopiedFrom} onConnect={connect} onLogDose={() => setDosing(true)} />} />}
+      {tab === 'diary' && <DiaryScreen day={diaryDay} today={today} entries={onDay(diaryDay)} goals={goals}
+        weekEntries={visible.filter((entry) => week.has(entry.day))} onSelectDay={setDiaryDay} onOpen={setOpen}
+        onLog={(meal, mode) => startLog(diaryDay, meal, mode ? { mode } : {})} onCopy={() => copyToToday()} onSaveMeal={setBuilding}
+        onMealMenu={(group) => setMealTarget({ group, day: diaryDay })}
+        extras={{
+          window: <EatingWindow window={eatingWindow(onDay(diaryDay))} />,
+          note: <DayNote note={noteFor(diaryDay)} onSave={(text) => saveNote(diaryDay, text)} />,
+          fill: macroGaps.length ? <Notice icon="construct-outline" tone={colors.secondary}>
+            <T variant="caption" color={colors.secondary} onPress={() => setFilling(true)} accessibilityRole="button">
+              {`${plural(macroGaps.reduce((sum, group) => sum + group.entries.length, 0), 'entry')} have calories but no macros. Tap to fill them in from similar foods.`}
+            </T>
+          </Notice> : null,
+        }} />}
+      {tab === 'progress' && <ProgressScreen summary={progress} goals={goals} today={today}
+        range={{ ...range, days: rangeDays.length }} onPreset={(key) => { if (key === 'custom' && !customRange) setCustomRange({ from: range.from, to: range.to }); setRangeKey(key); }}
+        onCustom={setCustomRange}
+        training={{ routine, sessions: strength, walks, week: { ...trainingWeek, days: weekOf(today) },
+          onEditRoutine: () => setEditingRoutine(true), onLogWalk: () => setWalking(true), onExercise: setExerciseView }}
+        body={<>
+          <WeekSummaryCard goals={goals}
+            thisWeek={weekSummary({ days: weekOf(today), entries: visible, records: healthRecords, workouts, routine, doses })}
+            lastWeek={weekSummary({ days: weekOf(shiftDay(today, -7)), entries: visible, records: healthRecords, workouts, routine, doses })} />
+          <WeightCard records={healthRecords} goal={settings.bodyGoals} range={range} />
+          <BodyCompositionCard records={healthRecords} range={range} />
+          <DosesCard doses={doses} schedule={doseSchedule} onLogDose={() => setDosing(true)} onTaken={takenNow}
+            onSchedule={() => setScheduling(true)} />
+        </>} />}
+      {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appBuild ? `${appVersion} (build ${appBuild})` : appVersion} bodyGoals={settings.bodyGoals}
+        onSaveBodyGoals={(value) => run(async () => { await storage.writeSetting(db, 'bodyGoals', value); await reload(); })}
+        sync={<SyncCard status={syncStatus} busy={busy} syncing={syncSlow} onStart={startSync} onJoin={() => setJoining(true)}
+          onSyncNow={() => runSyncNow({ loud: true })} onShowCode={() => run(async () => setPairCode((await loadPairing())?.code ?? null))}
+          onLeave={leaveSync} onErase={eraseSync} />}
+        health={<HealthSettings supported={healthSupported} copied={settings.healthCopiedFrom} connected={Boolean(settings.healthConnected)} lastSync={settings.healthLastSync}
+          records={healthRecords} errors={healthErrors} busy={busy} onConnect={connect} onSync={() => syncHealth()} onDisconnect={disconnect} />}
+        onSaveGoals={(value) => run(async () => { await storage.writeSetting(db, 'goals', value); await reload(); })}
+        imported={visible.filter((entry) => entry.source === 'cronometer' || entry.source === 'summary').length}
+        reminders={<RemindersCard choices={reminderChoices} routine={routine} doseSchedule={doseSchedule} onChange={setReminder} />}
+        onImport={chooseImport} onBackup={exportBackup} onRestore={chooseRestore} />}
+      {syncSlow ? <View style={styles.syncPill} pointerEvents="none" accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={colors.accent} />
+        <T variant="caption" color={colors.text}>Syncing with your other phone…</T>
+      </View> : null}
+      <Toast key={toast?.message} message={toast?.message} action={toast?.action}
+        onAction={() => { const action = toast.onAction; setToast(null); run(action); }} onHide={() => setToast(null)} />
+    </View>
+    <TabBar tab={tab} onChange={setTab} onAdd={() => setAdding(true)} />
+    <QuickActions visible={adding} onClose={() => setAdding(false)} actions={quickActions} />
+    <LogFoodSheet visible={Boolean(log)} day={log?.day ?? today} initialMeal={log?.meal} initialMode={log?.mode}
+      initialFood={log?.food} editing={log?.editing} recents={recents} favorites={favorites} savedMeals={meals} makeId={randomUUID}
+      onClose={() => setLog(null)} onSave={saveEntry} onSaveMany={saveMany} onDeleteMeal={deleteMeal} />
+    <PairingSheet code={pairCode} onClose={() => setPairCode(null)} />
+    <JoinSheet visible={joining} onClose={() => setJoining(false)} onJoin={joinSync} />
+    <MealBuilder group={building} onClose={() => setBuilding(null)} onSave={saveMeal} />
+    <EntrySheet entry={open} favorite={open ? favoriteKeys.has(foodKey(open)) : false} onClose={() => setOpen(null)}
+      onRemove={remove} onFavorite={toggleFavorite}
+      onEdit={(entry) => afterSheet(() => setLog({ day: entry.day, meal: entry.meal, editing: entry }))}
+      onAgain={(entry) => startLog(today, entry.meal, { food: { ...toFood(entry), key: foodKey(entry) } })} />
+    <DoseSheet visible={dosing} last={doses.find((dose) => dose.origin === 'manual')} onClose={() => setDosing(false)} onSave={saveDose} />
+    <MealActionsSheet target={mealTarget} today={today} onClose={() => setMealTarget(null)}
+      onSave={(group) => { setMealTarget(null); afterSheet(() => setBuilding(group)); }} onCopy={copyMeal} onMove={moveMeal} onRemove={removeMeal} />
+    <MacroFillSheet visible={filling} groups={macroGaps} onClose={() => setFilling(false)} onApply={applyMacros} />
+    <DoseScheduleSheet visible={scheduling} schedule={doseSchedule} last={doses[0]} onClose={() => setScheduling(false)}
+      onSave={saveDoseSchedule} onRemove={removeDoseSchedule} />
+    <RoutineEditor visible={editingRoutine} routine={routine} onClose={() => setEditingRoutine(false)} onSave={saveRoutine} onReset={resetRoutine} />
+    <ExerciseHistorySheet exercise={exerciseView} sessions={strength} onClose={() => setExerciseView(null)} />
+    <WalkSheet visible={walking} today={today} onClose={() => setWalking(false)} onSave={saveWalk} />
+    <WorkoutSheet session={workout} history={strength} onChange={changeWorkout} onFinish={finishWorkout}
+      onDiscard={discardWorkout} onClose={() => setWorkout(null)} />
+    <ImportReview visible={Boolean(review)} parsed={review?.parsed} plan={review?.plan} selected={selected} busy={busy}
+      onToggle={(id) => setSelected({ ...selected, [id]: !selected[id] })} onCancel={() => setReview(null)} onConfirm={finishImport} />
   </SafeAreaView>;
 }
 
+// Suggests the meal by time of day; the sheet always shows it before saving.
+function defaultMeal() {
+  const hour = new Date().getHours();
+  if (hour < 11) return 'Breakfast';
+  if (hour < 15) return 'Lunch';
+  if (hour < 21) return 'Dinner';
+  return 'Snacks';
+}
+
 export default function App() {
+  const [loaded] = useFonts({ Inter_400Regular, Inter_600SemiBold, Inter_800ExtraBold });
   return <SafeAreaProvider>
-    <SQLiteProvider databaseName="nutrition-journal.db" onInit={initialize}
-      onError={(error) => Alert.alert('Could not open the journal', error.message)}>
-      <Journal />
-    </SQLiteProvider>
+    <View style={styles.safe}>
+      {loaded ? <SQLiteProvider databaseName="nutrition-journal.db" onInit={storage.initialize}
+        onError={(error) => Alert.alert('Could not open the journal', error.message)}>
+        <Journal />
+      </SQLiteProvider> : null}
+    </View>
   </SafeAreaProvider>;
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  screen: { padding: 20, gap: 16, paddingBottom: 48, width: '100%', maxWidth: 640, alignSelf: 'center' },
-  title: { color: colors.text, fontSize: 34, fontWeight: '800', letterSpacing: -1.2 },
-  total: { color: colors.text, fontSize: 46, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  card: { padding: 16, gap: 10, borderRadius: 18, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 },
-  entry: { color: colors.text, fontWeight: '700', fontSize: 16 },
-  muted: { color: colors.secondary, fontSize: 14 },
-  warn: { color: colors.review, fontSize: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  wrap: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  metrics: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 },
   grow: { flex: 1 },
-  nutrient: { flexBasis: '47%', flexGrow: 1 },
-  action: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 13,
-    backgroundColor: colors.elevated },
-  primary: { backgroundColor: colors.accent },
-  actionText: { color: colors.text, fontWeight: '700', textAlign: 'center' },
-  primaryText: { color: colors.background },
-  disabled: { opacity: 0.45 },
-  field: { gap: 5 },
-  input: { backgroundColor: colors.background, borderColor: colors.border, borderWidth: 1, borderRadius: 12,
-    padding: 12, minHeight: 48, color: colors.text, fontSize: 16 },
+  tabBar: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
+    backgroundColor: colors.background, paddingTop: 6 },
+  tab: { flex: 1, minHeight: touch + 8, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  addSlot: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  add: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.md },
+  action: { width: '33.33%', alignItems: 'center', gap: 6, paddingVertical: space.sm, minHeight: 104 },
+  actionIcon: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
+  center: { textAlign: 'center' },
+  syncPill: { position: 'absolute', top: space.sm, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: space.sm,
+    paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: 999, backgroundColor: colors.elevated,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
 });

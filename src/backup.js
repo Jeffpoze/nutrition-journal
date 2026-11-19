@@ -1,10 +1,16 @@
 const { validDay, nutrients } = require('./diary');
 
-const FORMAT = 1;
+// 1: entries (v0.2.0). 2: favorites and settings. 3: workouts, doses and Apple Health samples (v0.3.0).
+// Drinks and day notes (v0.4.0) are optional lists, so format 3 still describes them.
+// Older formats still restore.
+const FORMAT = 3;
+// Sync state belongs to the phone that read Apple Health, so it never travels in a backup.
+const deviceSettings = new Set(['healthAnchors', 'healthConnected', 'healthLastSync', 'healthCopiedFrom', 'syncCursor', 'syncLast']);
 const sources = new Set(['manual', 'cronometer', 'summary']);
 const text = (value) => value === undefined || typeof value === 'string';
 
-function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString() }) {
+function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString(), favorites = [], settings = {},
+  workouts = [], doses = [], health = [], meals = [], drinks = [], notes = [] }) {
   return JSON.stringify({
     app: 'nutrition-journal',
     format: FORMAT,
@@ -13,7 +19,15 @@ function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date
     exportedAt,
     // Removed entries are kept as markers so a restore can't bring them back.
     entries: entries.map((entry) => ({ ...entry, hidden: Boolean(entry.hidden) })),
-  }, null, 1);
+    favorites,
+    settings: Object.fromEntries(Object.entries(settings).filter(([key]) => !deviceSettings.has(key))),
+    workouts,
+    doses,
+    health,
+    meals,
+    drinks,
+    notes,
+  });
 }
 
 function validEntry(entry) {
@@ -40,7 +54,19 @@ function readBackup(source) {
   if (data.format > FORMAT) throw new Error('This backup was made by a newer version. Update the app first.');
   const invalid = data.entries.filter((entry) => !validEntry(entry)).length;
   if (invalid) throw new Error(`This backup has ${invalid} unreadable entries. Nothing was restored.`);
-  return data;
+  const favorites = Array.isArray(data.favorites) ? data.favorites : [];
+  if (favorites.some((food) => !food || typeof food.key !== 'string' || typeof food.name !== 'string' || !food.name.trim())) {
+    throw new Error('This backup has unreadable favorites. Nothing was restored.');
+  }
+  const settings = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings) ? data.settings : {};
+  const list = (name) => (Array.isArray(data[name]) ? data[name] : []);
+  for (const name of ['workouts', 'doses', 'health', 'meals', 'drinks', 'notes']) {
+    if (list(name).some((item) => !item || typeof item.id !== 'string' || typeof item.day !== 'string')) {
+      throw new Error(`This backup has unreadable ${name}. Nothing was restored.`);
+    }
+  }
+  return { ...data, favorites, settings, workouts: list('workouts'), doses: list('doses'), health: list('health'), meals: list('meals'),
+    drinks: list('drinks'), notes: list('notes') };
 }
 
 // Restore merges into the diary and never deletes anything local:
@@ -83,4 +109,23 @@ function restorePlan(backup, existing) {
   return { add, hide, unchanged, conflicts };
 }
 
-module.exports = { buildBackup, readBackup, restorePlan, validEntry };
+// Favorites missing here are added. Settings fill in only what this phone hasn't set.
+function restoreExtras(backup, { favorites, settings, workouts = [], doses = [], meals = [], drinks = [], notes = [] }) {
+  const known = new Set(favorites.map((food) => food.key));
+  const ids = (items) => new Set(items.map((item) => item.id));
+  const workoutIds = ids(workouts);
+  const doseIds = ids(doses);
+  return {
+    favorites: backup.favorites.filter((food) => !known.has(food.key)),
+    // Workouts and doses already here keep this phone's version. Health samples are copies of Apple Health, so they are refreshed.
+    workouts: backup.workouts.filter((item) => !workoutIds.has(item.id)),
+    doses: backup.doses.filter((item) => !doseIds.has(item.id)),
+    meals: (backup.meals ?? []).filter((item) => !ids(meals).has(item.id)),
+    drinks: (backup.drinks ?? []).filter((item) => !ids(drinks).has(item.id)),
+    notes: (backup.notes ?? []).filter((item) => !ids(notes).has(item.id)),
+    health: backup.health,
+    settings: Object.fromEntries(Object.entries(backup.settings).filter(([key]) => !(key in settings))),
+  };
+}
+
+module.exports = { buildBackup, readBackup, restorePlan, restoreExtras, validEntry };
