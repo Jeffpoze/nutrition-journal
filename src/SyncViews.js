@@ -1,8 +1,8 @@
 // Settings for syncing between phones: pair with a QR code, see the last sync, sync now, or stop.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import React, { useEffect, useMemo, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { useCameraPermissions } from 'expo-camera';
+import Scanner from './Scanner';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, space } from './theme';
@@ -83,12 +83,10 @@ export function JoinSheet({ visible, onClose, onJoin }) {
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState('');
   const [permission, askPermission] = useCameraPermissions();
-  const scanned = useRef(false);
   useEffect(() => { if (visible) { setCode(''); setError(''); } }, [visible]);
   async function scan() {
     const access = permission?.granted ? permission : await askPermission();
     if (!access.granted) return setError('Camera access is off. Type the code instead, or allow the camera in Settings.');
-    scanned.current = false;
     setScanning(true);
   }
   function submit(value) {
@@ -104,22 +102,9 @@ export function JoinSheet({ visible, onClose, onJoin }) {
     <Field label="Or type the code" value={code} onChangeText={setCode} placeholder="NJ1-…" autoCapitalize="none" autoCorrect={false} />
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
     <T variant="caption">Data on this phone stays and is added to the sync. Your other phone's data arrives in a minute or two.</T>
-    <Modal visible={scanning} onRequestClose={() => setScanning(false)} animationType="slide">
-      <SafeAreaView style={styles.camera}>
-        <CameraView style={ui.grow} barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-          onBarcodeScanned={({ data }) => {
-            if (scanned.current || !String(data).startsWith('NJ1-')) return;
-            scanned.current = true;
-            setScanning(false);
-            setCode(data);
-            submit(data);
-          }} />
-        <Row style={styles.cameraBar}>
-          <T style={ui.grow}>Point at the pairing code on your other phone.</T>
-          <Button icon="close" onPress={() => setScanning(false)}>Close</Button>
-        </Row>
-      </SafeAreaView>
-    </Modal>
+    <Scanner visible={scanning} kind="qr" title="Scan pairing code" hint="Point at the pairing code on your other phone"
+      accept={(data) => data.startsWith('NJ1-')} onClose={() => setScanning(false)} onType={() => setScanning(false)}
+      onScan={(data) => { setScanning(false); setCode(data); submit(data); }} />
   </Sheet>;
 }
 
