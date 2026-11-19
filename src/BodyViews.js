@@ -1,12 +1,12 @@
 // Weight, water, sleep, steps and medication views. Values come from Apple Health or the dose log.
 import React, { useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import Svg, { Circle, Line, Polyline } from 'react-native-svg';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, space } from './theme';
 import { Button, Card, Chip, Field, Notice, Press, Row, Segmented, T, styles as ui } from './ui';
 import { Sheet } from './components';
+import { NutrientIcon, WeightChart } from './charts';
 import { dailyTotals, latest, scaleSources, sleepByNight, weightGoal, weightSeries } from './healthData';
 import { number, shortDay } from './format';
 
@@ -74,35 +74,6 @@ function shiftBack(day, count) {
   const date = new Date(day + 'T12:00:00Z');
   date.setUTCDate(date.getUTCDate() - count);
   return date.toISOString().slice(0, 10);
-}
-
-function WeightChart({ points, goal }) {
-  const [width, setWidth] = useState(0);
-  const height = 150;
-  if (points.length < 2) return <T variant="caption">The chart appears after two days of weigh-ins.</T>;
-  const values = points.flatMap((point) => [point.value, point.trend]).concat(goal ? [goal] : []);
-  const min = Math.floor(Math.min(...values) - 1);
-  const max = Math.ceil(Math.max(...values) + 1);
-  const first = new Date(points[0].day).getTime();
-  const span = Math.max(1, new Date(points[points.length - 1].day).getTime() - first);
-  const x = (day) => 8 + ((new Date(day).getTime() - first) / span) * (width - 16);
-  const y = (value) => 8 + (1 - (value - min) / (max - min)) * (height - 16);
-  return <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} accessibilityRole="image"
-    accessibilityLabel={`Weight from ${points[0].value} to ${points[points.length - 1].value} pounds; trend ${points[points.length - 1].trend}`}>
-    {width ? <Svg width={width} height={height}>
-      {goal ? <Line x1={0} x2={width} y1={y(goal)} y2={y(goal)} stroke={colors.secondary} strokeOpacity={0.5} strokeDasharray="4 4" /> : null}
-      {points.map((point) => <Circle key={point.day} cx={x(point.day)} cy={y(point.value)} r={3} fill={colors.secondary} fillOpacity={0.6} />)}
-      <Polyline points={points.map((point) => `${x(point.day)},${y(point.trend)}`).join(' ')} fill="none" stroke={colors.accent} strokeWidth={3}
-        strokeLinejoin="round" strokeLinecap="round" />
-    </Svg> : <View style={{ height }} />}
-    <Row style={styles.axis}>
-      <T variant="caption">{shortDay(points[0].day)}</T>
-      <T variant="caption" style={ui.grow} />
-      <T variant="caption">{min}–{max} lb</T>
-      <T variant="caption" style={ui.grow} />
-      <T variant="caption">{shortDay(points[points.length - 1].day)}</T>
-    </Row>
-  </View>;
 }
 
 // Progress: weight trend with the selection rule visible, goal distance, and recent raw weigh-ins.

@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, InputAccessoryView, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fonts, radius, size, space, touch } from './theme';
 
@@ -73,16 +73,29 @@ export function Chip({ children, selected, onPress, label }) {
   </Press>;
 }
 
+// Number pads have no return key on iPhone, so they get a Done bar.
+const numeric = new Set(['number-pad', 'decimal-pad', 'numeric', 'phone-pad']);
+
 export function Field({ label, helper, error, style, ...props }) {
   const [focused, setFocused] = useState(false);
+  const accessory = 'field-' + useId().replace(/:/g, '');
+  const done = Platform.OS === 'ios' && numeric.has(props.keyboardType);
   return <View style={[styles.field, style]}>
     <T variant="caption" weight="semibold">{label}</T>
     <TextInput accessibilityLabel={label} placeholderTextColor={colors.placeholder} maxFontSizeMultiplier={1.6}
+      inputAccessoryViewID={done ? accessory : undefined}
       {...props}
       onFocus={(event) => { setFocused(true); props.onFocus?.(event); }}
       onBlur={(event) => { setFocused(false); props.onBlur?.(event); }}
       style={[styles.input, focused && styles.inputFocused, error && styles.inputError]} />
     {error ? <T variant="caption" color={colors.danger}>{error}</T> : helper ? <T variant="caption">{helper}</T> : null}
+    {done ? <InputAccessoryView nativeID={accessory}>
+      <View style={styles.accessory}>
+        <Pressable onPress={Keyboard.dismiss} accessibilityRole="button" accessibilityLabel="Done" style={styles.accessoryButton}>
+          <T weight="semibold" color={colors.accent}>Done</T>
+        </Pressable>
+      </View>
+    </InputAccessoryView> : null}
   </View>;
 }
 
@@ -172,6 +185,9 @@ export const styles = StyleSheet.create({
     borderColor: colors.border, backgroundColor: colors.background, color: colors.text, fontFamily: fonts.regular,
     fontSize: size.body },
   inputFocused: { borderColor: colors.accent },
+  accessory: { flexDirection: 'row', justifyContent: 'flex-end', backgroundColor: colors.elevated, borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border },
+  accessoryButton: { minHeight: 44, paddingHorizontal: space.md + 4, justifyContent: 'center' },
   inputError: { borderColor: colors.danger },
   track: { height: 8, borderRadius: radius.pill, backgroundColor: colors.elevated, overflow: 'hidden' },
   fill: { height: 8, borderRadius: radius.pill },

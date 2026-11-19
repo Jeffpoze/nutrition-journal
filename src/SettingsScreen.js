@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, Keyboard, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, space } from './theme';
 import { Button, Card, Chip, Field, Notice, Press, Row, T, styles as ui } from './ui';
@@ -39,6 +39,7 @@ function BodyGoals({ value, onSave }) {
     if (goal.date && !/^\d{4}-\d{2}-\d{2}$/.test(goal.date)) return setError('Enter the goal date as YYYY-MM-DD.');
     setError('');
     setDirty(false);
+    Keyboard.dismiss();
     onSave(goal);
   }
   return <Card>
@@ -64,6 +65,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
   function save() {
     try {
       onSaveGoals(readGoals(draft));
+      Keyboard.dismiss();
       setError('');
       setSaved(true);
       setDirty(false);

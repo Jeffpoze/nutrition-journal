@@ -1,17 +1,18 @@
 import React, { useState } from 'react';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, gutter, radius, space } from './theme';
 import { Button, Card, Empty, IconButton, Notice, Press, Progress, Row, Segmented, T, styles as ui } from './ui';
 import { MealList, NutritionSummary, Sheet } from './components';
+import { CalorieBars, NutrientIcon } from './charts';
 import { dayTotals, groupByMeal, shiftDay, weekOf } from './foods';
 import { dayNames, isScheduled, lastPerformance, nextScheduled, progress, scheduleText, setsText } from './training';
 import { dayNumber, labels, longDay, number, shortDay, units, weekday } from './format';
 
 export function Screen({ title, subtitle, right, children, footer }) {
-  return <View style={ui.grow}>
-    <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
+  return <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
       <Row style={styles.header}>
         <View style={ui.grow}>
           <T variant="title" accessibilityRole="header">{title}</T>
@@ -22,7 +23,7 @@ export function Screen({ title, subtitle, right, children, footer }) {
       {children}
     </ScrollView>
     {footer ? <View style={styles.footer}>{footer}</View> : null}
-  </View>;
+  </KeyboardAvoidingView>;
 }
 
 // Today's workout: start, continue or done, with this week's count.
@@ -126,26 +127,6 @@ export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectD
   </Screen>;
 }
 
-function Bars({ perDay, goal }) {
-  const max = Math.max(goal ?? 0, ...perDay.map((item) => item.totals.kcal.value ?? 0), 1);
-  return <View style={styles.bars} accessibilityRole="image"
-    accessibilityLabel={'Calories per day: ' + perDay.map((item) => `${shortDay(item.day)} ${item.count ? number(item.totals.kcal.value) : 'nothing logged'}`).join(', ')}>
-    {perDay.map((item) => {
-      const value = item.totals.kcal.value ?? 0;
-      const partial = item.totals.kcal.missing > 0;
-      return <View key={item.day} style={styles.barColumn}>
-        <View style={styles.barTrack}>
-          {goal ? <View style={[styles.goalLine, { bottom: `${(goal / max) * 100}%` }]} /> : null}
-          <View style={[styles.bar, { height: `${Math.max(value ? 4 : 0, (value / max) * 100)}%`,
-            backgroundColor: partial ? colors.review : colors.accent }]} />
-        </View>
-        <T variant="caption" color={item.count ? colors.text : colors.secondary}>{weekday(item.day)}</T>
-        <View style={[styles.dot, item.count && { backgroundColor: partial ? colors.review : colors.accent }]} />
-      </View>;
-    })}
-  </View>;
-}
-
 function TrainingCard({ routine, sessions, week }) {
   const finished = sessions.filter((session) => session.finishedAt);
   return <Card>
@@ -187,7 +168,7 @@ export function ProgressScreen({ summary, goals, range, onRange, training, body 
         {summary.logged ? `Logged on ${summary.logged} of ${range} days · averaged over ${summary.averages.kcal.days} complete ${summary.averages.kcal.days === 1 ? 'day' : 'days'}`
           : 'Log a few days to see your averages here.'}
       </T>
-      {range <= 30 ? <Bars perDay={summary.perDay.slice(-14)} goal={goals.kcal} /> : null}
+      {range <= 30 ? <CalorieBars perDay={summary.perDay.slice(-14)} goal={goals.kcal} /> : null}
       {range <= 30 ? <Row style={styles.legend}>
         <View style={[styles.swatch, { backgroundColor: colors.accent }]} /><T variant="caption">Complete</T>
         <View style={[styles.swatch, { backgroundColor: colors.review }]} /><T variant="caption">Partial</T>
@@ -196,6 +177,7 @@ export function ProgressScreen({ summary, goals, range, onRange, training, body 
     </Card>
     <Card>
       {['protein', 'fiber', 'carbs', 'fat'].map((key) => <Row key={key} style={styles.averageRow}>
+        <NutrientIcon name={key} badge size={16} />
         <T style={ui.grow}>{labels[key]}</T>
         {summary.averages[key].value == null ? <T variant="caption">No complete days</T>
           : <T weight="semibold" style={styles.tabular}>{number(summary.averages[key].value) + ' ' + units[key]}</T>}

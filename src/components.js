@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, gutter, radius, space } from './theme';
 import { Button, Card, IconButton, Notice, Press, Progress, Row, T, styles as ui } from './ui';
 import { grams, labels, number, sourceLabel, units } from './format';
+import { Bar, NutrientIcon, nutrientStyle } from './charts';
 
 const mealIcons = { Breakfast: 'sunny-outline', Lunch: 'restaurant-outline', Dinner: 'moon-outline',
   Snacks: 'nutrition-outline', 'Daily total': 'calendar-outline' };
@@ -37,8 +38,8 @@ function Nutrient({ name, total, goal, large, empty }) {
       </T>}
       {reached ? <Ionicons name="checkmark-circle" size={18} color={colors.accent} accessibilityLabel="Goal reached" /> : null}
     </Row>
-    {goal ? <Progress value={total.value} goal={goal} label={`${labels[name]} ${number(total.value ?? 0)} of ${number(goal)} ${units[name]}`} /> : null}
-    <T variant="caption">{labels[name]}</T>
+    {goal ? <Bar value={total.value} goal={goal} color={nutrientStyle[name].color} label={`${labels[name]} ${number(total.value ?? 0)} of ${number(goal)} ${units[name]}`} /> : null}
+    <Row style={styles.nutrientLabel}><NutrientIcon name={name} size={14} /><T variant="caption">{labels[name]}</T></Row>
   </View>;
 }
 
@@ -187,6 +188,7 @@ const styles = StyleSheet.create({
   baseline: { alignItems: 'baseline' },
   pair: { flexDirection: 'row', gap: space.md },
   nutrient: { flex: 1, gap: 6 },
+  nutrientLabel: { gap: 4 },
   nutrientLarge: { gap: space.sm },
   meals: { gap: space.sm + 4 },
   meal: { overflow: 'hidden' },
