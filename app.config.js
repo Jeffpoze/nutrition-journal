@@ -1,7 +1,13 @@
 // Every build gets its own build number (the commit count), so you can always tell which build a phone runs.
 // BUILD_NUMBER overrides it; app.json holds everything else.
 const { execSync } = require('node:child_process');
-const { withStringsXml } = require('expo/config-plugins');
+const { withEntitlementsPlist, withStringsXml } = require('expo/config-plugins');
+
+// Reminders are local notifications, which need no push entitlement. Free Apple accounts can't sign one.
+const withoutPush = (config) => withEntitlementsPlist(config, (mod) => {
+  delete mod.modResults['aps-environment'];
+  return mod;
+});
 
 // The launcher label. The project keeps its full name so package IDs and build folders stay the same.
 const LABEL = 'NutriJournal';
@@ -24,11 +30,11 @@ function buildNumber() {
 
 module.exports = ({ config }) => {
   const build = buildNumber();
-  if (!build) return withLabel(config);
-  return withLabel({
+  if (!build) return withoutPush(withLabel(config));
+  return withoutPush(withLabel({
     ...config,
     ios: { ...config.ios, buildNumber: String(build) },
     android: { ...config.android, versionCode: Math.max(build, config.android?.versionCode ?? 1) },
     extra: { ...config.extra, build },
-  });
+  }));
 };
