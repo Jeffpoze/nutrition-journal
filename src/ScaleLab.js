@@ -18,6 +18,9 @@ const hex = (base64) => {
 };
 
 // Scales usually advertise a name or a vendor service. Anything with data counts so nothing is missed.
+// Chipsea / Qingniu style scales advertise one of these short service ids.
+const scaleService = (uuids) => (uuids ?? []).some((uuid) => /^0000(ffe0|fff0|ffb0|ffc0|181d|181b)-/i.test(uuid));
+
 const likelyScale = (device) => /arbo|scale|qn|yolanda|chipsea|fit|kitchen|food|lefu|icomon/i.test(device.name ?? device.localName ?? '')
   || Boolean(device.manufacturerData) || Boolean(device.serviceData);
 
@@ -75,7 +78,12 @@ export function ScaleLab({ visible, onClose }) {
         seen.set(device.id, key);
         record({ kind: 'ad', id: device.id, name: device.name ?? device.localName ?? null, rssi: device.rssi, ...ad });
       }
-      setDevices((current) => ({ ...current, [device.id]: { id: device.id, name: device.name ?? device.localName ?? 'Unnamed', rssi: device.rssi, ad } }));
+      setDevices((current) => {
+        const previous = current[device.id];
+        const changes = (previous?.changes ?? 0) + (previous && previous.key !== key ? 1 : 0);
+        return { ...current, [device.id]: { id: device.id, name: device.name ?? device.localName ?? 'Unnamed', rssi: device.rssi, ad, key, changes,
+          scale: scaleService(ad.uuids) || /scale|fit|arbo|qn|food|kitchen/i.test(device.name ?? '') } };
+      });
     });
   }
 
@@ -111,7 +119,9 @@ export function ScaleLab({ visible, onClose }) {
     }
   }
 
-  const list = Object.values(devices).sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999)).slice(0, 12);
+  // Likely scales first, then whatever is near (a scale on your floor is close to your phone).
+  const list = Object.values(devices).filter((device) => device.scale || (device.rssi ?? -999) > -80)
+    .sort((a, b) => (b.scale - a.scale) || ((b.rssi ?? -999) - (a.rssi ?? -999))).slice(0, 15);
   return <Sheet visible={visible} onClose={onClose} title="Scale lab" subtitle={`Experimental · ${count} readings captured`}
     footer={<Button kind="primary" onPress={() => { save(); onClose(); }}>Save and close</Button>}>
     <Notice icon="flask-outline" tone={colors.secondary}>
@@ -127,8 +137,8 @@ export function ScaleLab({ visible, onClose }) {
     {list.map((device) => <View key={device.id} style={styles.device}>
       <Row>
         <View style={ui.grow}>
-          <T weight="semibold">{device.name}</T>
-          <T variant="caption">{`Signal ${device.rssi ?? '?'} · ${device.ad.manufacturer ? device.ad.manufacturer.slice(0, 24) + '…' : 'no vendor data'}`}</T>
+          <T weight="semibold" color={device.scale ? colors.accent : colors.text}>{device.name}{device.scale ? ' · likely a scale' : ''}</T>
+          <T variant="caption">{`${(device.rssi ?? -999) > -70 ? 'Very near' : (device.rssi ?? -999) > -80 ? 'Near' : 'Far'} (${device.rssi ?? '?'}) · ${device.changes} changes · ${(device.ad.uuids ?? []).map((uuid) => uuid.slice(4, 8)).join(' ') || 'no services'}`}</T>
         </View>
         <Button compact onPress={() => listen(device.id)} disabled={state === 'connecting' || listening === device.id}>
           {listening === device.id ? 'Listening' : 'Listen'}</Button>
