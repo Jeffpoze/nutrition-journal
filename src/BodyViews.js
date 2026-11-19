@@ -186,10 +186,11 @@ export function HealthSettings({ supported, connected, lastSync, records, errors
       <Ionicons name="heart-outline" size={22} color={copied ? colors.accent : colors.secondary} />
       <View style={ui.grow}>
         <T weight="semibold">Apple Health from your iPhone</T>
-        <T variant="caption">{copied ? `Copied ${when(copied.exportedAt)} · ${number(copied.samples)} samples` : 'Not copied yet'}</T>
+        <T variant="caption">{records.length ? `${number(records.length)} samples from your iPhone${copied ? ' · copied ' + when(copied.exportedAt) : ' · kept up to date by sync'}`
+          : 'Nothing from your iPhone yet'}</T>
       </View>
     </Row>
-    <T variant="caption">To update: on the iPhone, tap Save backup and send the file to this phone (Google Drive, email or Quick Share). Then tap Restore backup here. Restoring again only adds what's new.</T>
+    <T variant="caption">With sync on, new Apple Health data from your iPhone arrives here automatically. Without sync, save a backup on the iPhone and restore it here.</T>
   </Card>;
   const summary = [
     ['weight', 'Weight'], ['bodyFat', 'Body fat'], ['leanMass', 'Lean mass'], ['water', 'Water'], ['sleep', 'Sleep'],

@@ -33,7 +33,7 @@ import { defaultRoutine, progress as workoutProgress, startSession, weekCount } 
 import { shortDay } from './format';
 
 const appVersion = require('../app.json').expo.version;
-const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
+const plural = (count, word) => count + ' ' + (count === 1 ? word : /[^aeiou]y$/.test(word) ? word.slice(0, -1) + 'ies' : word + 's');
 const tabs = [
   { key: 'today', label: 'Today', icon: 'today' },
   { key: 'diary', label: 'Diary', icon: 'book' },
