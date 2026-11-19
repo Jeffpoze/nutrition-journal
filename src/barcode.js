@@ -1,12 +1,15 @@
-export async function lookupBarcode(code) {
+const fields = ['product_name', 'product_name_en', 'product_name_fr', 'brands', 'quantity', 'serving_size', 'nutriments'];
+const KJ_PER_KCAL = 4.184;
+
+async function lookupBarcode(code) {
   if (!/^\d{8,14}$/.test(code)) throw new Error('Scan or enter an 8–14 digit food barcode.');
   const api = 'https://world.openfoodfacts.org/api/v2/product/';
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   let response;
   try {
-    response = await fetch(api + code + '.json?fields=product_name,nutriments', {
-      headers: { 'User-Agent': 'NutritionJournal/0.1 (personal food diary)' },
+    response = await fetch(api + code + '.json?fields=' + fields.join(','), {
+      headers: { 'User-Agent': 'NutritionJournal/0.2 (personal food diary)' },
       signal: controller.signal,
     });
   } catch {
@@ -16,17 +19,52 @@ export async function lookupBarcode(code) {
   }
   if (response.status === 404) throw new Error('Barcode unavailable. You can enter the food manually.');
   if (!response.ok) throw new Error('Food lookup is unavailable right now.');
-  const { product } = await response.json();
-  if (!product?.product_name) throw new Error('Barcode unavailable. You can enter the food manually.');
-  return { name: product.product_name, nutrients: product.nutriments ?? {} };
+  const product = readProduct((await response.json()).product, code);
+  if (!product) throw new Error('Barcode unavailable. You can enter the food manually.');
+  return product;
 }
 
-export function scaleProduct(product, grams) {
-  const fields = { kcal: 'energy-kcal', protein: 'proteins', carbs: 'carbohydrates', fat: 'fat', fiber: 'fiber' };
-  return Object.fromEntries(Object.entries(fields).map(([key, field]) => {
-    const value = product.nutrients[field + '_100g'];
-    return [key, typeof value === 'number' && Number.isFinite(value) && value >= 0
-      ? String(Math.round(value * grams) / 100)
-      : ''];
+const usable = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const clean = (value) => (typeof value === 'string' ? value.trim() : '');
+
+// Normalizes an Open Food Facts product. Values are per 100 g; missing ones stay missing.
+function readProduct(product, barcode) {
+  const name = clean(product?.product_name) || clean(product?.product_name_en) || clean(product?.product_name_fr);
+  if (!name) return null;
+  const raw = product.nutriments ?? {};
+  const per100g = {
+    protein: raw.proteins_100g, carbs: raw.carbohydrates_100g, fat: raw.fat_100g, fiber: raw.fiber_100g,
+  };
+  let kcalFromKj = false;
+  if (usable(raw['energy-kcal_100g'])) per100g.kcal = raw['energy-kcal_100g'];
+  else {
+    // Some labels only list kilojoules. Open Food Facts stores plain "energy" in kJ.
+    const kj = usable(raw['energy-kj_100g']) ? raw['energy-kj_100g'] : raw.energy_100g;
+    if (usable(kj)) {
+      per100g.kcal = kj / KJ_PER_KCAL;
+      kcalFromKj = true;
+    }
+  }
+  for (const key of Object.keys(per100g)) if (!usable(per100g[key])) delete per100g[key];
+  const names = [clean(product.product_name_en), clean(product.product_name_fr)]
+    .filter((value) => value && value.toLowerCase() !== name.toLowerCase());
+  return {
+    barcode,
+    name,
+    otherNames: [...new Set(names)],
+    brand: clean(product.brands).split(',')[0]?.trim() ?? '',
+    quantity: clean(product.quantity),
+    servingSize: clean(product.serving_size),
+    per100g,
+    kcalFromKj,
+  };
+}
+
+function scaleProduct(product, grams) {
+  return Object.fromEntries(['kcal', 'protein', 'carbs', 'fat', 'fiber'].map((key) => {
+    const value = product.per100g[key];
+    return [key, value === undefined ? '' : String(Math.round(value * grams) / 100)];
   }));
 }
+
+module.exports = { lookupBarcode, readProduct, scaleProduct };

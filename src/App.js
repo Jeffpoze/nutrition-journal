@@ -4,19 +4,29 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { getDocumentAsync } from 'expo-document-picker';
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
+import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { randomUUID } from 'expo-crypto';
 import { importPlan, localDay, numberOrNull, overlaps, parseCronometer, validDay } from './diary';
-import { initialize, putEntry, readEntries } from './storage';
+import { hideEntry, initialize, putEntry, readEntries, schemaVersion } from './storage';
+import { buildBackup, readBackup, restorePlan } from './backup';
 import { lookupBarcode, scaleProduct } from './barcode';
 
+// Evergreen palette: see docs/DESIGN.md. Lime marks the main action and selection only.
+const colors = {
+  background: '#111B16', surface: '#192820', elevated: '#22352A', border: '#3B5245',
+  text: '#F0F6EE', secondary: '#B9C8BE', placeholder: '#8D9C91', accent: '#C6F78C', review: '#F2C477',
+};
 const labels = { kcal: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', fiber: 'Fiber' };
 const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snacks', 'Uncategorized'];
 const blank = { name: '', amount: '', kcal: '', protein: '', carbs: '', fat: '', fiber: '' };
 const round = (number) => Math.round(number * 10) / 10;
+const appVersion = require('../app.json').expo.version;
+const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
 
-function Action({ children, onPress, primary = false, disabled = false }) {
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+function Action({ children, onPress, primary = false, disabled = false, label }) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={label}
+    accessibilityState={{ disabled, selected: primary }} disabled={disabled} onPress={onPress}
     style={[styles.action, primary && styles.primary, disabled && styles.disabled]}>
     <Text style={[styles.actionText, primary && styles.primaryText]}>{children}</Text>
   </Pressable>;
@@ -25,7 +35,7 @@ function Action({ children, onPress, primary = false, disabled = false }) {
 function Field({ label, ...props }) {
   return <View style={styles.field}>
     <Text style={styles.muted}>{label}</Text>
-    <TextInput accessibilityLabel={label} placeholderTextColor="#8d9c91"
+    <TextInput accessibilityLabel={label} placeholderTextColor={colors.placeholder}
       style={styles.input} {...props} />
   </View>;
 }
@@ -109,8 +119,11 @@ function Journal() {
       const name = form.name.trim();
       if (!name) throw new Error('Enter a food name.');
       const nutrition = Object.fromEntries(Object.keys(labels).map((key) => [key, numberOrNull(form[key])]));
+      const previous = editing ? entries.find((item) => item.id === editing) : null;
       const entry = { ...nutrition, id: editing ?? randomUUID(), name, day: date, meal,
-        amount: form.amount.trim(), time: '', source: 'manual' };
+        amount: form.amount.trim(), time: '', source: 'manual',
+        ...(product ? { barcode: product.barcode, brand: product.brand } : {}),
+        ...(previous?.barcode ? { barcode: previous.barcode, brand: previous.brand } : {}) };
       const current = (await readEntries(db, date)).filter((item) => !item.hidden && item.id !== editing);
       if (current.some((item) => item.source === 'summary')) {
         throw new Error('Remove the Cronometer daily total before logging foods for this date.');
@@ -132,7 +145,7 @@ function Journal() {
     Alert.alert('Remove entry?', item.name, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => run(async () => {
-        await db.runAsync('UPDATE entries SET hidden = 1 WHERE id = ?', item.id);
+        await hideEntry(db, item.id);
         await refresh();
       }) },
     ]);
@@ -161,22 +174,73 @@ function Journal() {
     }
   }
 
+  // Reads a picked file, then deletes the app's cached copy. Returns null if canceled.
+  async function pickText(kind) {
+    const result = await getDocumentAsync({ copyToCacheDirectory: true });
+    if (result.canceled) return null;
+    const asset = result.assets[0];
+    const file = new File(asset.uri);
+    try {
+      if ((asset.size ?? file.size) > 15_000_000) throw new Error('Choose a ' + kind + ' smaller than 15 MB.');
+      return await file.text();
+    } finally {
+      if (file.exists) file.delete();
+    }
+  }
+
   function chooseImport() {
     run(async () => {
-      const result = await getDocumentAsync({ copyToCacheDirectory: true });
-      if (result.canceled) return;
-      const asset = result.assets[0];
-      const file = new File(asset.uri);
-      try {
-        if ((asset.size ?? file.size) > 15_000_000) throw new Error('Choose a CSV smaller than 15 MB.');
-        const data = parseCronometer(await file.text());
-        setParsed(data);
-        setPlan(importPlan(data.items, await readEntries(db)));
-      } finally {
-        if (file.exists) file.delete();
-      }
+      const source = await pickText('CSV');
+      if (source === null) return;
+      const data = parseCronometer(source);
+      setParsed(data);
+      setPlan(importPlan(data.items, await readEntries(db)));
       setSelected({});
       setPage('import');
+    });
+  }
+
+  function exportBackup() {
+    run(async () => {
+      if (!(await isAvailableAsync())) throw new Error('Sharing is unavailable on this device.');
+      const entries = await readEntries(db);
+      const file = new File(Paths.cache, 'nutrition-journal-backup-' + localDay() + '.json');
+      if (file.exists) file.delete();
+      file.create();
+      await file.write(buildBackup(entries, { appVersion, schemaVersion }));
+      // The copy stays in the app's private cache until the next backup replaces it,
+      // because some share targets read the file after the share sheet closes.
+      await shareAsync(file.uri, { mimeType: 'application/json', UTI: 'public.json', dialogTitle: 'Save diary backup' });
+    });
+  }
+
+  function chooseRestore() {
+    run(async () => {
+      const source = await pickText('backup');
+      if (source === null) return;
+      const backup = readBackup(source);
+      const preview = restorePlan(backup, await readEntries(db));
+      const lines = [
+        plural(preview.add.filter((entry) => !entry.hidden).length, 'entry') + ' to add',
+        plural(preview.hide.length, 'entry') + ' removed in the backup',
+        plural(preview.unchanged, 'entry') + ' already on this phone (kept as is)',
+      ];
+      if (preview.conflicts.length) lines.push(plural(preview.conflicts.length, 'entry') + ' skipped: daily total and foods on the same date');
+      Alert.alert('Restore backup from ' + (backup.exportedAt ?? '').slice(0, 10) + '?', lines.join('\n') +
+        '\n\nNothing on this phone is deleted except entries removed in the backup.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Restore', onPress: () => run(async () => {
+          let result;
+          await db.withExclusiveTransactionAsync(async (transaction) => {
+            result = restorePlan(backup, await readEntries(transaction));
+            for (const entry of result.add) await putEntry(transaction, entry);
+            for (const entry of result.hide) await hideEntry(transaction, entry.id);
+          });
+          await refresh();
+          Alert.alert('Restore complete', plural(result.add.filter((entry) => !entry.hidden).length, 'entry') + ' added, '
+            + plural(result.hide.length, 'entry') + ' removed.');
+        }) },
+      ]);
     });
   }
 
@@ -200,18 +264,20 @@ function Journal() {
     const values = entries.map((item) => item[key]).filter((value) => value != null);
     return [key, values.length ? round(values.reduce((total, value) => total + value, 0)) : '—'];
   });
-  const missingCalories = entries.filter((item) => item.kcal == null).length;
+  const missing = Object.keys(labels)
+    .map((key) => [key, entries.filter((item) => item[key] == null).length])
+    .filter(([, count]) => count > 0);
   return <SafeAreaView style={styles.safe}>
     <StatusBar barStyle="light-content" />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.screen}>
       <Text style={styles.title}>{page === 'journal' ? 'Nutrition Journal' : page === 'food' ? 'Log food' : 'Review import'}</Text>
-      {busy && <ActivityIndicator color="#c6f78c" accessibilityLabel="Working" />}
+      {busy && <ActivityIndicator color={colors.accent} accessibilityLabel="Working" />}
       {page === 'journal' && <>
         <View style={styles.row}>
-          <Action onPress={() => stepDay(-1)} disabled={busy}>‹</Action>
+          <Action label="Previous day" onPress={() => stepDay(-1)} disabled={busy}>‹</Action>
           <View style={styles.grow}><Field label="Diary date" value={dayInput} onChangeText={setDayInput}
             onSubmitEditing={() => changeDay(dayInput)} editable={!busy} /></View>
-          <Action onPress={() => stepDay(1)} disabled={busy}>›</Action>
+          <Action label="Next day" onPress={() => stepDay(1)} disabled={busy}>›</Action>
         </View>
         <View style={styles.card}>
           <Text style={styles.muted}>Calories logged</Text>
@@ -222,7 +288,10 @@ function Journal() {
               <Text style={styles.muted}>{labels[key]}</Text>
             </View>)}
           </View>
-          {missingCalories > 0 && <Text style={styles.muted}>{missingCalories} entries have no calorie data.</Text>}
+          {missing.length > 0 && <Text style={styles.warn}>
+            Partial totals. Missing {missing.map(([key, count]) => labels[key].toLowerCase() + ' in '
+              + count + ' of ' + plural(entries.length, 'entry')).join(', ')}.
+          </Text>}
         </View>
         <View style={styles.row}>
           <Action primary onPress={() => openFood()} disabled={busy}>Log food</Action>
@@ -231,7 +300,7 @@ function Journal() {
         {!entries.length && <Text style={styles.muted}>No food logged for this date.</Text>}
         {entries.map((item) => <View key={item.id} style={styles.card}>
           <Text style={styles.entry}>{item.name}</Text>
-          <Text style={styles.muted}>{[item.meal, item.time, item.amount,
+          <Text style={styles.muted}>{[item.brand, item.meal, item.time, item.amount,
             item.kcal == null ? null : round(item.kcal) + ' kcal',
             item.source === 'manual' ? null : 'Cronometer'].filter(Boolean).join(' · ')}</Text>
           <View style={styles.row}>
@@ -239,6 +308,15 @@ function Journal() {
             <Action disabled={busy} onPress={() => remove(item)}>Remove</Action>
           </View>
         </View>)}
+        <View style={styles.card}>
+          <Text style={styles.entry}>Backup</Text>
+          <Text style={styles.muted}>Phone backups don't include this diary. Save a backup file somewhere you trust, such as Files or Drive. It contains your food entries.</Text>
+          <View style={styles.row}>
+            <Action disabled={busy} onPress={exportBackup}>Save backup</Action>
+            <Action disabled={busy} onPress={chooseRestore}>Restore backup</Action>
+          </View>
+          <Text style={styles.muted}>Version {appVersion}</Text>
+        </View>
       </>}
       {page === 'food' && <>
         <Text style={styles.muted}>{date}</Text>
@@ -252,7 +330,15 @@ function Journal() {
             })}>Scan barcode</Action>
             <Action disabled={busy || !barcode.trim()} onPress={() => findProduct(barcode.trim())}>Look up</Action>
           </View>
-          {product && <><Text style={styles.muted}>Open Food Facts · Check the package label</Text>
+          {product && <><Text style={styles.entry}>{product.name}</Text>
+            <Text style={styles.muted}>{[product.brand, product.quantity,
+              product.servingSize && 'serving ' + product.servingSize].filter(Boolean).join(' · ') || 'No brand or package size listed'}</Text>
+            {product.otherNames.length > 0 && <Text style={styles.muted}>Also labeled: {product.otherNames.join(' / ')}</Text>}
+            <Text style={styles.muted}>Open Food Facts · Values per 100 g · Check the package label</Text>
+            {product.kcalFromKj && <Text style={styles.warn}>Calories converted from kilojoules on the label.</Text>}
+            {Object.keys(labels).some((key) => product.per100g[key] === undefined) &&
+              <Text style={styles.warn}>Missing: {Object.keys(labels).filter((key) => product.per100g[key] === undefined)
+                .map((key) => labels[key].toLowerCase()).join(', ')}. Add them from the label or leave blank.</Text>}
             <Field label="Serving weight (g)" keyboardType="decimal-pad" value={grams} onChangeText={updateGrams} /></>}
         </View>}
         <Text style={styles.muted}>Meal</Text>
@@ -303,32 +389,34 @@ function Journal() {
 
 export default function App() {
   return <SafeAreaProvider>
-    <SQLiteProvider databaseName="nutrition-journal.db" onInit={initialize}>
+    <SQLiteProvider databaseName="nutrition-journal.db" onInit={initialize}
+      onError={(error) => Alert.alert('Could not open the journal', error.message)}>
       <Journal />
     </SQLiteProvider>
   </SafeAreaProvider>;
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#111b16' },
+  safe: { flex: 1, backgroundColor: colors.background },
   screen: { padding: 20, gap: 16, paddingBottom: 48, width: '100%', maxWidth: 640, alignSelf: 'center' },
-  title: { color: '#f0f6ee', fontSize: 34, fontWeight: '800', letterSpacing: -1.2 },
-  total: { color: '#c6f78c', fontSize: 46, fontWeight: '800' },
-  card: { padding: 16, gap: 10, borderRadius: 18, backgroundColor: '#1b2a22', borderColor: '#314939', borderWidth: 1 },
-  entry: { color: '#f0f6ee', fontWeight: '700', fontSize: 16 },
-  muted: { color: '#b9c8be', fontSize: 14 },
+  title: { color: colors.text, fontSize: 34, fontWeight: '800', letterSpacing: -1.2 },
+  total: { color: colors.text, fontSize: 46, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  card: { padding: 16, gap: 10, borderRadius: 18, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 },
+  entry: { color: colors.text, fontWeight: '700', fontSize: 16 },
+  muted: { color: colors.secondary, fontSize: 14 },
+  warn: { color: colors.review, fontSize: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   wrap: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   metrics: { flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 },
   grow: { flex: 1 },
   nutrient: { flexBasis: '47%', flexGrow: 1 },
-  action: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 13,
-    backgroundColor: '#2a3d31' },
-  primary: { backgroundColor: '#c6f78c' },
-  actionText: { color: '#eef6ec', fontWeight: '700', textAlign: 'center' },
-  primaryText: { color: '#172511' },
+  action: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 13,
+    backgroundColor: colors.elevated },
+  primary: { backgroundColor: colors.accent },
+  actionText: { color: colors.text, fontWeight: '700', textAlign: 'center' },
+  primaryText: { color: colors.background },
   disabled: { opacity: 0.45 },
   field: { gap: 5 },
-  input: { backgroundColor: '#15231b', borderColor: '#3d5445', borderWidth: 1, borderRadius: 12,
-    padding: 12, minHeight: 46, color: '#f0f6ee', fontSize: 16 },
+  input: { backgroundColor: colors.background, borderColor: colors.border, borderWidth: 1, borderRadius: 12,
+    padding: 12, minHeight: 48, color: colors.text, fontSize: 16 },
 });

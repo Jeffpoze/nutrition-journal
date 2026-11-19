@@ -21,7 +21,12 @@ function validDay(day) {
 function numberOrNull(value) {
   const cleaned = String(value ?? '').trim();
   if (!cleaned) return null;
-  const number = Number(cleaned.replace(',', '.'));
+  // "1,234" and "1,234.5" use thousands separators. A single comma otherwise
+  // is a decimal comma ("1,5", "0,125") as typed on French-Canadian keyboards.
+  const thousands = /^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(cleaned);
+  const decimalComma = /^\d+,\d+$/.test(cleaned);
+  if (cleaned.includes(',') && !thousands && !decimalComma) throw new Error('Enter a non-negative number.');
+  const number = Number(thousands ? cleaned.replaceAll(',', '') : cleaned.replace(',', '.'));
   if (!Number.isFinite(number) || number < 0) throw new Error('Enter a non-negative number.');
   return number;
 }

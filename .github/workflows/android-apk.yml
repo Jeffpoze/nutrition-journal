@@ -14,8 +14,9 @@ permissions:
   contents: read
 
 jobs:
+  # Runs on main to publish a release. A manual run on another branch builds and
+  # signs a test APK (kept as a workflow artifact) without publishing anything.
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
@@ -83,9 +84,12 @@ jobs:
           "$tools/aapt" dump badging NutritionJournal.apk | tee "$signing_dir/badging"
           grep -q "package: name='com.jeffpoze.nutritionjournal'" "$signing_dir/badging"
           grep -q "native-code: 'arm64-v8a'" "$signing_dir/badging"
-          echo "tag=v$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "tag=v$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@v6
-        if: steps.apk.outputs.tag != ''
+        if: steps.apk.outputs.signed == 'true'
         with:
           name: nutrition-journal-apk
           path: NutritionJournal.apk
