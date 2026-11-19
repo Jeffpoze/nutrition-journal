@@ -1,4 +1,4 @@
-const fields = ['product_name', 'product_name_en', 'product_name_fr', 'brands', 'quantity', 'serving_size', 'nutriments'];
+const fields = ['product_name', 'product_name_en', 'product_name_fr', 'brands', 'quantity', 'serving_size', 'serving_quantity', 'nutriments'];
 const KJ_PER_KCAL = 4.184;
 
 async function lookupBarcode(code) {
@@ -48,11 +48,18 @@ function readProduct(product, barcode) {
   for (const key of Object.keys(per100g)) if (!usable(per100g[key])) delete per100g[key];
   const names = [clean(product.product_name_en), clean(product.product_name_fr)]
     .filter((value) => value && value.toLowerCase() !== name.toLowerCase());
+  // A labelled serving in grams, when the product lists one.
+  const servingGrams = Number(product.serving_quantity);
+  const servings = Number.isFinite(servingGrams) && servingGrams > 0 && (!product.serving_quantity_unit || product.serving_quantity_unit === 'g')
+    ? [{ label: '1 serving' + (clean(product.serving_size) ? ` (${clean(product.serving_size)})` : ''), grams: servingGrams }] : [];
   return {
     barcode,
+    reference: { db: 'off', id: barcode },
+    servings,
     name,
     otherNames: [...new Set(names)],
-    brand: clean(product.brands).split(',')[0]?.trim() ?? '',
+    // The product API returns brands as text; the search API returns a list.
+    brand: (Array.isArray(product.brands) ? clean(product.brands[0]) : clean(product.brands).split(',')[0]?.trim()) ?? '',
     quantity: clean(product.quantity),
     servingSize: clean(product.serving_size),
     per100g,

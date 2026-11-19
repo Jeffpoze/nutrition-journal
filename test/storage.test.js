@@ -110,3 +110,17 @@ test('undo brings back an entry removed moments ago', async () => {
   await storage.unhideEntry(db, food.id);
   assert.equal((await readEntries(db))[0].hidden, false);
 });
+
+test('workouts and doses are saved, updated and removed with lasting markers', async () => {
+  const db = open();
+  await initialize(db);
+  const session = { id: 'w1', day: '2026-11-16', finishedAt: null, exercises: [] };
+  await storage.putRecord(db, 'workouts', session);
+  await storage.putRecord(db, 'workouts', { ...session, finishedAt: '2026-11-16T18:12:00Z' });
+  assert.equal((await storage.readRecords(db, 'workouts'))[0].finishedAt, '2026-11-16T18:12:00Z');
+  await storage.putRecord(db, 'doses', { id: 'd1', day: '2026-11-17', medication: 'Example', dose: '1 mg' });
+  await storage.hideRecord(db, 'doses', 'd1');
+  await storage.putRecord(db, 'doses', { id: 'd1', day: '2026-11-17', medication: 'Example', dose: '2 mg' });
+  assert.equal((await storage.readRecords(db, 'doses')).length, 0);
+  await assert.rejects(storage.readRecords(db, 'entries; DROP TABLE entries'), /Unknown record type/);
+});

@@ -22,7 +22,44 @@ const migrations = [
      payload TEXT NOT NULL,
      created_at TEXT NOT NULL
    );`,
+  // 3 (v0.3.0): workout sessions and medication doses (such as GLP-1), each with a lasting removal marker.
+  `CREATE TABLE IF NOT EXISTS workouts (
+     id TEXT PRIMARY KEY NOT NULL,
+     day TEXT NOT NULL,
+     hidden INTEGER NOT NULL DEFAULT 0,
+     payload TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS workouts_day ON workouts(day);
+   CREATE TABLE IF NOT EXISTS doses (
+     id TEXT PRIMARY KEY NOT NULL,
+     day TEXT NOT NULL,
+     hidden INTEGER NOT NULL DEFAULT 0,
+     payload TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS doses_day ON doses(day);`,
 ];
+
+// Workouts and doses share one shape: a JSON payload per id, newest first, removal as a marker.
+const records = new Set(['workouts', 'doses']);
+function table(name) {
+  if (!records.has(name)) throw new Error('Unknown record type: ' + name);
+  return name;
+}
+
+async function readRecords(db, name) {
+  const rows = await db.getAllAsync(`SELECT payload FROM ${table(name)} WHERE hidden = 0 ORDER BY day DESC, rowid DESC`);
+  return rows.map(({ payload }) => JSON.parse(payload));
+}
+
+async function putRecord(db, name, record) {
+  await db.runAsync(`INSERT INTO ${table(name)} (id, day, payload) VALUES (?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET day = excluded.day, payload = excluded.payload WHERE hidden = 0`,
+  record.id, record.day, JSON.stringify(record));
+}
+
+async function hideRecord(db, name, id) {
+  await db.runAsync(`UPDATE ${table(name)} SET hidden = 1 WHERE id = ?`, id);
+}
 
 async function initialize(db) {
   await db.execAsync('PRAGMA journal_mode = WAL;');
@@ -92,5 +129,5 @@ async function removeFavorite(db, key) {
 
 module.exports = {
   initialize, readEntries, putEntry, hideEntry, unhideEntry, readSettings, writeSetting,
-  readFavorites, putFavorite, removeFavorite, schemaVersion: migrations.length,
+  readFavorites, putFavorite, removeFavorite, readRecords, putRecord, hideRecord, schemaVersion: migrations.length,
 };

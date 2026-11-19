@@ -18,6 +18,8 @@ import { EntrySheet, Sheet } from './components';
 import { DiaryScreen, ProgressScreen, TodayScreen } from './screens';
 import { ImportReview, SettingsScreen } from './SettingsScreen';
 import LogFoodSheet from './LogFoodSheet';
+import WorkoutSheet from './WorkoutSheet';
+import { defaultRoutine, progress as workoutProgress, startSession, weekCount } from './training';
 import { shortDay } from './format';
 
 const appVersion = require('../app.json').expo.version;
@@ -76,12 +78,16 @@ function Journal() {
   const [selected, setSelected] = useState({});
   const [toast, setToast] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [workouts, setWorkouts] = useState([]);
+  const [workout, setWorkout] = useState(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
 
   const reload = useCallback(async () => {
-    const [all, favs, prefs] = await Promise.all([storage.readEntries(db), storage.readFavorites(db), storage.readSettings(db)]);
+    const [all, favs, prefs, sessions] = await Promise.all([storage.readEntries(db), storage.readFavorites(db),
+      storage.readSettings(db), storage.readRecords(db, 'workouts')]);
     setEntries(all);
+    setWorkouts(sessions);
     setFavorites(favs);
     setSettings(prefs);
   }, [db]);
@@ -140,6 +146,46 @@ function Journal() {
     setTimeout(task, 400);
   }
 
+  const routine = settings.routine ?? defaultRoutine;
+  const todaySession = workouts.find((session) => session.day === today && session.routineId === routine.id);
+  const trainingWeek = weekCount(workouts, routine, today);
+
+  // Opens today's session, creating it on first start. Every change is saved at once so closing the app keeps it.
+  function openWorkout() {
+    afterSheet(() => run(async () => {
+      if (todaySession) return setWorkout(todaySession);
+      const session = startSession(routine, { id: randomUUID(), day: today, startedAt: new Date().toISOString() });
+      await storage.putRecord(db, 'workouts', session);
+      setWorkouts((list) => [session, ...list]);
+      setWorkout(session);
+    }));
+  }
+
+  function changeWorkout(session) {
+    setWorkout(session);
+    setWorkouts((list) => list.map((item) => item.id === session.id ? session : item));
+    storage.putRecord(db, 'workouts', session).catch((error) => Alert.alert('Could not save the workout', error.message));
+  }
+
+  function finishWorkout() {
+    run(async () => {
+      const finished = { ...workout, finishedAt: workout.finishedAt ?? new Date().toISOString() };
+      await storage.putRecord(db, 'workouts', finished);
+      await reload();
+      setWorkout(null);
+      const { done, total } = workoutProgress(finished);
+      setToast({ message: `Workout saved · ${done} of ${total} exercises` });
+    });
+  }
+
+  function discardWorkout() {
+    run(async () => {
+      await storage.hideRecord(db, 'workouts', workout.id);
+      await reload();
+      setWorkout(null);
+    });
+  }
+
   // Quick actions log to the date on screen: the Diary's date there, otherwise today.
   const targetDay = tab === 'diary' ? diaryDay : today;
   const yesterday = shiftDay(today, -1);
@@ -149,8 +195,8 @@ function Journal() {
     { label: 'Manual entry', icon: 'create-outline', onPress: () => startLog(targetDay, undefined, { mode: 'manual' }) },
     { label: 'Copy yesterday', icon: 'copy-outline', onPress: onDay(yesterday).some((entry) => entry.source !== 'summary')
       ? () => afterSheet(() => copyToToday(yesterday)) : undefined, note: onDay(yesterday).length ? undefined : 'Nothing yesterday' },
-    { label: 'Weigh-in', icon: 'scale-outline', note: 'Next update' },
-    { label: 'Water', icon: 'water-outline', note: 'Next update' },
+    { label: todaySession && !todaySession.finishedAt ? 'Continue workout' : 'Workout', icon: 'barbell-outline', onPress: openWorkout },
+    { label: 'Weigh-in', icon: 'scale-outline', note: 'With Apple Health' },
   ];
 
   function startLog(day, meal, extra = {}) {
@@ -321,11 +367,13 @@ function Journal() {
     <View style={styles.grow}>
       {tab === 'today' && <TodayScreen day={today} entries={onDay(today)} goals={goals} onOpen={setOpen}
         onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })}
-        onSetGoals={() => setTab('settings')} />}
+        onSetGoals={() => setTab('settings')}
+        workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }} />}
       {tab === 'diary' && <DiaryScreen day={diaryDay} today={today} entries={onDay(diaryDay)} goals={goals}
         weekEntries={visible.filter((entry) => week.has(entry.day))} onSelectDay={setDiaryDay} onOpen={setOpen}
         onLog={(meal, mode) => startLog(diaryDay, meal, mode ? { mode } : {})} onCopy={() => copyToToday()} />}
-      {tab === 'progress' && <ProgressScreen summary={progress} goals={goals} range={range} onRange={setRange} />}
+      {tab === 'progress' && <ProgressScreen summary={progress} goals={goals} range={range} onRange={setRange}
+        training={{ routine, sessions: workouts, week: trainingWeek }} />}
       {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appVersion}
         onSaveGoals={(value) => run(async () => { await storage.writeSetting(db, 'goals', value); await reload(); })}
         onImport={chooseImport} onBackup={exportBackup} onRestore={chooseRestore} />}
@@ -341,6 +389,8 @@ function Journal() {
       onRemove={remove} onFavorite={toggleFavorite}
       onEdit={(entry) => afterSheet(() => setLog({ day: entry.day, meal: entry.meal, editing: entry }))}
       onAgain={(entry) => startLog(today, entry.meal, { food: { ...toFood(entry), key: foodKey(entry) } })} />
+    <WorkoutSheet session={workout} history={workouts} onChange={changeWorkout} onFinish={finishWorkout}
+      onDiscard={discardWorkout} onClose={() => setWorkout(null)} />
     <ImportReview visible={Boolean(review)} parsed={review?.parsed} plan={review?.plan} selected={selected} busy={busy}
       onToggle={(id) => setSelected({ ...selected, [id]: !selected[id] })} onCancel={() => setReview(null)} onConfirm={finishImport} />
   </SafeAreaView>;

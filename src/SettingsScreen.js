@@ -70,7 +70,8 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
     <View style={styles.about}>
       <Image source={require('../assets/wordmark.png')} style={styles.wordmark} resizeMode="contain"
         accessibilityLabel="NutriJournal" />
-      <T variant="caption" style={ui.center}>Version {version} · Your diary is stored on this phone. Barcode lookups send only the barcode to Open Food Facts.</T>
+      <T variant="caption" style={ui.center}>Version {version} · Your diary is stored on this phone. Barcode lookups and product searches send only the barcode or search words to Open Food Facts.</T>
+      <T variant="caption" style={ui.center}>Food data: Canadian Nutrient File 2015, Health Canada (Open Government Licence – Canada) · USDA FoodData Central SR Legacy (public domain) · Open Food Facts (Open Database License).</T>
     </View>
   </Screen>;
 }

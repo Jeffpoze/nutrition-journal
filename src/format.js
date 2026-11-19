@@ -11,7 +11,8 @@ export const number = (value) => (value == null ? '—'
 export const grams = (value) => (value == null ? '—' : (Math.round(value * 10) / 10).toLocaleString() + ' g');
 
 export const sourceLabel = (entry) => ({
-  manual: entry.barcode ? 'Logged in app · barcode' : 'Logged in app',
+  manual: 'Logged in app' + ({ cnf: ' · Canadian Nutrient File', usda: ' · USDA FoodData Central', off: ' · Open Food Facts' }[entry.reference?.db]
+    ?? (entry.barcode ? ' · barcode' : '')),
   cronometer: 'Cronometer import',
   summary: 'Cronometer daily total',
 }[entry.source] ?? entry.source);

@@ -10,6 +10,7 @@ import { Sheet } from './components';
 import { filterFoods, mealOrder, reuseFood } from './foods';
 import { numberOrNull } from './diary';
 import { lookupBarcode, scaleProduct } from './barcode';
+import { searchGeneric, searchPackaged } from './foodSearch';
 import { labels, longDay, number, units } from './format';
 
 const meals = mealOrder.slice(0, 4);
@@ -47,6 +48,29 @@ function Preview({ values }) {
   </Card>;
 }
 
+function Section({ title, note, children }) {
+  return <View style={styles.section}>
+    <Row>
+      <T variant="caption" weight="semibold" style={styles.sectionTitle}>{title.toUpperCase()}</T>
+      {note ? <T variant="caption" style={ui.grow} numberOfLines={1}>{note}</T> : null}
+    </Row>
+    <Card padded={false} style={styles.list}>{children}</Card>
+  </View>;
+}
+
+// A search result before any portion is chosen: calories per 100 g, and the brand or package size.
+function ResultRow({ item, onPress }) {
+  const kcal = item.per100g.kcal;
+  return <Press onPress={() => onPress(item)} label={`${item.name}${item.brand ? ', ' + item.brand : ''}`} hint="Choose the serving" style={styles.food}>
+    <View style={ui.grow}>
+      <T weight="semibold" numberOfLines={2}>{item.name}</T>
+      <T variant="caption" numberOfLines={1}>{[item.brand, item.quantity, item.servings?.[0]?.label].filter(Boolean).join(' · ') || 'Per 100 g'}</T>
+    </View>
+    {kcal == null ? <T variant="caption">— kcal</T>
+      : <T style={styles.tabular} weight="semibold">{number(kcal)}<T variant="caption">{' kcal/100 g'}</T></T>}
+  </Press>;
+}
+
 export default function LogFoodSheet({ visible, day, initialMeal, initialMode, initialFood, editing, recents, favorites, makeId, onClose, onSave }) {
   const [mode, setMode] = useState('pick');
   const [meal, setMeal] = useState(initialMeal ?? 'Breakfast');
@@ -58,6 +82,9 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   const [barcode, setBarcode] = useState('');
   const [product, setProduct] = useState(null);
   const [grams, setGrams] = useState('100');
+  const [portion, setPortion] = useState(null);
+  const [count, setCount] = useState(1);
+  const [packaged, setPackaged] = useState({ query: '', items: [], loading: false, error: '' });
   const [form, setForm] = useState(blank);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -71,12 +98,49 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     setMode(editing ? 'manual' : initialFood ? 'serving' : initialMode ?? 'pick');
     setForm(editing ? Object.fromEntries(Object.keys(blank).map((key) => [key, String(editing[key] ?? '')])) : blank);
     setQuery(''); setFood(initialFood ?? null); setFactor(1); setCustom(''); setBarcode(''); setProduct(null); setGrams('100');
+    setPortion(null); setCount(1); setPackaged({ query: '', items: [], loading: false, error: '' });
     setError('');
     if (initialMode === 'scan' && !editing && !initialFood) openCamera();
   }, [visible, editing, initialMeal, initialMode, initialFood]);
 
   const favoriteKeys = useMemo(() => new Set(favorites.map((item) => item.key)), [favorites]);
   const list = filterFoods(tab === 'favorites' ? favorites : recents, query);
+  const searching = mode === 'pick' && query.trim().length > 0;
+  // Your own foods first, then common foods (offline), then packaged products (online).
+  const mine = useMemo(() => {
+    if (!searching) return [];
+    const seen = new Set();
+    return filterFoods([...favorites, ...recents], query).filter((item) => !seen.has(item.key) && seen.add(item.key)).slice(0, 4);
+  }, [searching, query, favorites, recents]);
+  const generic = useMemo(() => (searching ? searchGeneric(query) : []), [searching, query]);
+
+  // Product search waits for a pause in typing and cancels stale requests.
+  useEffect(() => {
+    const text = query.trim();
+    if (!searching || text.length < 3) {
+      setPackaged({ query: text, items: [], loading: false, error: '' });
+      return undefined;
+    }
+    const controller = new AbortController();
+    setPackaged((previous) => ({ ...previous, loading: true, error: '' }));
+    const timer = setTimeout(() => {
+      searchPackaged(text, { signal: controller.signal })
+        .then((items) => setPackaged({ query: text, items, loading: false, error: '' }))
+        .catch((problem) => {
+          if (problem?.name !== 'AbortError') setPackaged({ query: text, items: [], loading: false, error: problem.message });
+        });
+    }, 650);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [searching, query]);
+
+  function pickProduct(candidate) {
+    setProduct(candidate);
+    setPortion(candidate.servings?.length ? 0 : null);
+    setCount(1);
+    setGrams('100');
+    setError('');
+    setMode('product');
+  }
 
   async function run(task) {
     if (busy) return;
@@ -99,6 +163,8 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       setProduct(null);
       const result = await lookupBarcode(code.trim());
       setProduct(result);
+      setPortion(result.servings.length ? 0 : null);
+      setCount(1);
       setGrams('100');
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     });
@@ -114,8 +180,11 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     setCamera(true);
   }
 
-  const gramsValue = (() => { try { return numberOrNull(grams); } catch { return null; } })();
+  const typedGrams = (() => { try { return numberOrNull(grams); } catch { return null; } })();
+  const serving = product && portion != null ? product.servings[portion] : null;
+  const gramsValue = serving ? Math.round(serving.grams * count * 10) / 10 : typedGrams;
   const scaled = product && gramsValue > 0 ? scaleProduct(product, gramsValue) : null;
+  const portionText = serving ? `${count === 1 ? '' : factorLabel(count) + ' × '}${serving.label} (${gramsValue} g)` : `${gramsValue} g`;
 
   function save() {
     run(async () => {
@@ -123,11 +192,13 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       if (mode === 'serving') {
         if (!servingEntry) throw new Error('Enter a serving amount above zero.');
         entry = { ...servingEntry, id: makeId() };
-      } else if (mode === 'scan') {
+      } else if (mode === 'scan' || mode === 'product') {
         if (!product) throw new Error('Look up a barcode first, or enter the food manually.');
         if (!(gramsValue > 0)) throw new Error('Enter the serving weight in grams.');
-        entry = { id: makeId(), day, meal, name: product.name, amount: gramsValue + ' g', time: '', source: 'manual',
-          barcode: product.barcode, ...(product.brand ? { brand: product.brand } : {}),
+        // The entry keeps the values used now and where they came from; a later database change never rewrites it.
+        entry = { id: makeId(), day, meal, name: product.name, amount: portionText, time: '', source: 'manual',
+          ...(product.barcode ? { barcode: product.barcode } : {}), ...(product.reference ? { reference: product.reference } : {}),
+          ...(product.brand ? { brand: product.brand } : {}),
           ...Object.fromEntries(Object.entries(scaled).map(([key, value]) => [key, value === '' ? null : Number(value)])) };
       } else {
         const name = form.name.trim();
@@ -143,10 +214,39 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   }
 
   const title = editing ? 'Edit food' : mode === 'scan' ? 'Scan barcode' : mode === 'manual' ? 'Add food manually'
-    : mode === 'serving' ? 'Choose serving' : 'Log food';
+    : mode === 'serving' || mode === 'product' ? 'Choose serving' : 'Log food';
   const canSave = mode !== 'pick' && !(mode === 'scan' && !product);
   const back = !editing && mode !== 'pick'
-    ? <Button kind="ghost" icon="chevron-back" onPress={() => { setMode('pick'); setError(''); }}>Back</Button> : null;
+    ? <Button kind="ghost" icon="chevron-back" onPress={() => { setMode('pick'); setError(''); setProduct(null); }}>Back</Button> : null;
+
+  // Shared by barcode results and search results: name, source, serving choice and what will be saved.
+  const productPortion = product ? <>
+    <View>
+      <T variant="title">{product.name}</T>
+      <T variant="caption">{[product.brand, product.quantity].filter(Boolean).join(' · ')
+        || (product.origin === 'cnf' ? 'Generic food' : 'No brand or package size listed')}</T>
+      {product.otherNames?.length ? <T variant="caption">Also labeled: {product.otherNames.join(' / ')}</T> : null}
+    </View>
+    <T variant="caption" weight="semibold">Serving</T>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={styles.chipScroller}>
+      {product.servings?.map((option, index) => <Chip key={option.label} selected={portion === index}
+        onPress={() => { setPortion(index); setCount(1); }}>{option.label}</Chip>)}
+      <Chip selected={portion == null} onPress={() => setPortion(null)}>Grams</Chip>
+    </ScrollView>
+    {serving ? <Row>
+      {factors.map((value) => <Chip key={value} selected={count === value} label={`${value} servings`}
+        onPress={() => setCount(value)}>{factorLabel(value)}</Chip>)}
+    </Row> : <Field label="Weight (g)" value={grams} onChangeText={setGrams} keyboardType="decimal-pad" />}
+    {gramsValue > 0 ? <T variant="caption">Logs {portionText}</T> : null}
+    {scaled ? <Preview values={scaled} /> : null}
+    {product.kcalFromKj ? <Notice icon="swap-horizontal">Calories converted from kilojoules on the label.</Notice> : null}
+    {Object.keys(labels).some((key) => product.per100g[key] === undefined)
+      ? <Notice>Not listed: {Object.keys(labels).filter((key) => product.per100g[key] === undefined)
+        .map((key) => labels[key].toLowerCase()).join(', ')}. They will be saved as unknown.</Notice> : null}
+    <T variant="caption">{product.origin === 'cnf' ? 'Canadian Nutrient File, Health Canada · values per 100 g'
+      : product.origin === 'usda' ? 'USDA FoodData Central · values per 100 g'
+        : 'Open Food Facts · values per 100 g · check them against the label'}</T>
+  </> : null;
 
   return <Sheet visible={visible} onClose={onClose} title={title}
     subtitle={`${meal} · ${longDay(editing?.day ?? day)}`}
@@ -166,12 +266,38 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
 
     {mode === 'pick' && <>
-      <Row style={styles.actions}>
+      {!searching ? <Row style={styles.actions}>
         <View style={ui.grow}><Button icon="barcode-outline" onPress={() => { setMode('scan'); openCamera(); }}>Scan barcode</Button></View>
         <View style={ui.grow}><Button icon="create-outline" onPress={() => setMode('manual')}>Manual</Button></View>
-      </Row>
-      <Field label="Search your foods" value={query} onChangeText={setQuery} placeholder="Oats, yogurt…"
+      </Row> : null}
+      <Field label="Search foods" value={query} onChangeText={setQuery} placeholder="Banana, Greek yogurt, Liberté…"
         returnKeyType="search" autoCorrect={false} clearButtonMode="while-editing" />
+      {searching ? <>
+        {mine.length ? <Section title="Your foods">
+          {mine.map((item, index) => <View key={item.key}>
+            {index > 0 ? <View style={styles.divider} /> : null}
+            <FoodRow food={item} favorite={favoriteKeys.has(item.key)} onPress={(picked) => {
+              setFood(picked); setFactor(1); setCustom(''); setMode('serving');
+            }} />
+          </View>)}
+        </Section> : null}
+        <Section title="Common foods" note="Health Canada · works offline">
+          {generic.length ? generic.map((item, index) => <View key={item.key}>
+            {index > 0 ? <View style={styles.divider} /> : null}
+            <ResultRow item={item} onPress={pickProduct} />
+          </View>) : <T variant="caption" style={styles.sectionEmpty}>No common foods match. Try a simpler word, like "rice".</T>}
+        </Section>
+        <Section title="Packaged products" note="Open Food Facts · Canada">
+          {packaged.items.map((item, index) => <View key={item.key}>
+            {index > 0 ? <View style={styles.divider} /> : null}
+            <ResultRow item={item} onPress={pickProduct} />
+          </View>)}
+          {packaged.loading ? <T variant="caption" style={styles.sectionEmpty}>Searching products…</T>
+            : packaged.error ? <T variant="caption" style={styles.sectionEmpty}>{packaged.error}</T>
+              : query.trim().length < 3 ? <T variant="caption" style={styles.sectionEmpty}>Type 3 or more letters to search products.</T>
+                : !packaged.items.length ? <T variant="caption" style={styles.sectionEmpty}>No products found. Try the brand name or scan the barcode.</T> : null}
+        </Section>
+      </> : <>
       <Segmented label="Food list" value={tab} onChange={setTab} options={[
         { value: 'recent', label: 'Recent' },
         { value: 'favorites', label: `Favorites${favorites.length ? ' · ' + favorites.length : ''}` },
@@ -186,8 +312,11 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       </Card> : <Empty icon={tab === 'favorites' ? 'star-outline' : 'time-outline'}
         title={query ? 'No matching foods' : tab === 'favorites' ? 'No favorites yet' : 'No recent foods yet'}
         body={query ? 'Search covers foods you have logged or saved. Scan or add it manually instead.'
-          : tab === 'favorites' ? 'Open any logged food and tap Add to favorites.' : 'Foods you log appear here for one-tap repeats.'} />}
+          : tab === 'favorites' ? 'Open any logged food and tap Add to favorites.' : 'Foods you log appear here for one-tap repeats. Search above to find any food.'} />}
+      </>}
     </>}
+
+    {mode === 'product' && productPortion}
 
     {mode === 'serving' && food && <>
       <View>
@@ -214,21 +343,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
         <Button onPress={() => lookup(barcode)} disabled={busy || !barcode.trim()}>Look up</Button>
       </Row>
       {busy && !product ? <T variant="caption">Looking up the product…</T> : null}
-      {product && <>
-        <View>
-          <T variant="title">{product.name}</T>
-          <T variant="caption">{[product.brand, product.quantity, product.servingSize && 'serving ' + product.servingSize]
-            .filter(Boolean).join(' · ') || 'No brand or package size listed'}</T>
-          {product.otherNames.length ? <T variant="caption">Also labeled: {product.otherNames.join(' / ')}</T> : null}
-        </View>
-        <Field label="Serving weight (g)" value={grams} onChangeText={setGrams} keyboardType="decimal-pad"
-          helper="Open Food Facts lists values per 100 g. Check them against the label." />
-        {scaled ? <Preview values={scaled} /> : null}
-        {product.kcalFromKj ? <Notice icon="swap-horizontal">Calories converted from kilojoules on the label.</Notice> : null}
-        {Object.keys(labels).some((key) => product.per100g[key] === undefined)
-          ? <Notice>Not listed: {Object.keys(labels).filter((key) => product.per100g[key] === undefined)
-            .map((key) => labels[key].toLowerCase()).join(', ')}. They will be saved as unknown.</Notice> : null}
-      </>}
+      {productPortion}
       {error && !product ? <Button icon="create-outline" onPress={() => { setForm({ ...blank }); setMode('manual'); setError(''); }}>
         Enter it manually
       </Button> : null}
@@ -268,6 +383,9 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
 const styles = StyleSheet.create({
   tabular: { fontVariant: ['tabular-nums'] },
   chips: { flexDirection: 'row', gap: space.sm, paddingHorizontal: 20 },
+  section: { gap: space.sm },
+  sectionTitle: { letterSpacing: 0.6 },
+  sectionEmpty: { padding: space.md },
   chipScroller: { marginHorizontal: -20 },
   actions: { gap: space.sm + 4 },
   list: { overflow: 'hidden' },
