@@ -20,8 +20,16 @@ const factors = [0.5, 1, 1.5, 2];
 const blank = { name: '', amount: '', kcal: '', protein: '', carbs: '', fat: '', fiber: '' };
 const factorLabel = (value) => ({ 0.5: '½', 1: '1', 1.5: '1½', 2: '2' }[value] ?? String(value));
 
-function FoodRow({ food, onPress, favorite }) {
-  return <Press onPress={() => onPress(food)} label={`${food.name}${food.brand ? ', ' + food.brand : ''}, ${food.kcal == null ? 'calories unknown' : number(food.kcal) + ' calories'}`}
+// A scale button beside a food: opens it and connects to the food scale straight away.
+function WeighButton({ name, onPress }) {
+  if (!onPress) return null;
+  return <Press onPress={onPress} label={`Weigh ${name} on the food scale`} style={styles.weigh}>
+    <Ionicons name="scale-outline" size={20} color={colors.accent} />
+  </Press>;
+}
+
+function FoodRow({ food, onPress, favorite, onWeigh }) {
+  return <View style={styles.rowWrap}><Press onPress={() => onPress(food)} label={`${food.name}${food.brand ? ', ' + food.brand : ''}, ${food.kcal == null ? 'calories unknown' : number(food.kcal) + ' calories'}`}
     hint="Choose the serving" style={styles.food}>
     <View style={ui.grow}>
       <T weight="semibold" numberOfLines={2}>{food.name}</T>
@@ -31,7 +39,8 @@ function FoodRow({ food, onPress, favorite }) {
     {food.kcal == null ? <T variant="caption">— kcal</T>
       : <T weight="semibold" style={styles.tabular}>{number(food.kcal)}<T variant="caption"> kcal</T></T>}
     <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
-  </Press>;
+  </Press>
+  <WeighButton name={food.name} onPress={onWeigh && gramsIn(food.amount) ? () => onWeigh(food) : null} /></View>;
 }
 
 // What will be saved, in one row. Unknown values read as "?" in the quiet caption style.
@@ -61,16 +70,17 @@ function Section({ title, note, children }) {
 }
 
 // A search result before any portion is chosen: calories per 100 g, and the brand or package size.
-function ResultRow({ item, onPress }) {
+function ResultRow({ item, onPress, onWeigh }) {
   const kcal = item.per100g.kcal;
-  return <Press onPress={() => onPress(item)} label={`${item.name}${item.brand ? ', ' + item.brand : ''}`} hint="Choose the serving" style={styles.food}>
+  return <View style={styles.rowWrap}><Press onPress={() => onPress(item)} label={`${item.name}${item.brand ? ', ' + item.brand : ''}`} hint="Choose the serving" style={styles.food}>
     <View style={ui.grow}>
       <T weight="semibold" numberOfLines={2}>{item.name}</T>
       <T variant="caption" numberOfLines={1}>{[item.brand, item.quantity, item.servings?.[0]?.label].filter(Boolean).join(' · ') || 'Per 100 g'}</T>
     </View>
     {kcal == null ? <T variant="caption">— kcal</T>
       : <T style={styles.tabular} weight="semibold">{number(kcal)}<T variant="caption">{' kcal/100 g'}</T></T>}
-  </Press>;
+  </Press>
+  <WeighButton name={item.name} onPress={onWeigh ? () => onWeigh(item) : null} /></View>;
 }
 
 // A saved meal in the list: its name, what's in it and its calories.
@@ -96,6 +106,8 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   const [tab, setTab] = useState('recent');
   const [food, setFood] = useState(null);
   const [saved, setSaved] = useState(null);
+  // Set when a food was opened from its scale button, so the scale connects right away.
+  const [weighNow, setWeighNow] = useState(false);
   const [factor, setFactor] = useState(1);
   const [custom, setCustom] = useState('');
   const [barcode, setBarcode] = useState('');
@@ -116,7 +128,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     setMeal(editing?.meal ?? initialMeal ?? 'Breakfast');
     setMode(editing ? 'manual' : initialFood ? 'serving' : initialMode ?? 'pick');
     setForm(editing ? Object.fromEntries(Object.keys(blank).map((key) => [key, String(editing[key] ?? '')])) : blank);
-    setQuery(''); setFood(initialFood ?? null); setFactor(1); setCustom(''); setBarcode(''); setProduct(null); setGrams('100');
+    setWeighNow(false); setQuery(''); setFood(initialFood ?? null); setFactor(1); setCustom(''); setBarcode(''); setProduct(null); setGrams('100');
     setPortion(null); setCount(1); setPackaged({ query: '', items: [], loading: false, error: '' });
     setError('');
     if (initialMode === 'scan' && !editing && !initialFood) openCamera();
@@ -152,13 +164,18 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     return () => { clearTimeout(timer); controller.abort(); };
   }, [searching, query]);
 
-  function pickProduct(candidate) {
+  function pickProduct(candidate, weigh = false) {
+    setWeighNow(weigh);
     setProduct(candidate);
     setPortion(candidate.servings?.length ? 0 : null);
     setCount(1);
     setGrams('100');
     setError('');
     setMode('product');
+  }
+
+  function openFood(picked, weigh = false) {
+    setWeighNow(weigh); setFood(picked); setFactor(1); setCustom(''); setMode('serving');
   }
 
   async function run(task) {
@@ -262,7 +279,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       {factors.map((value) => <Chip key={value} selected={count === value} label={`${value} servings`}
         onPress={() => setCount(value)}>{factorLabel(value)}</Chip>)}
     </Row> : <Field label="Weight (g)" value={grams} onChangeText={setGrams} keyboardType="decimal-pad" />}
-    <ScaleWeigh onUse={(weighed) => { setPortion(null); setGrams(String(weighed)); }} />
+    <ScaleWeigh key={product.key} autoStart={weighNow} onUse={(weighed) => { setPortion(null); setGrams(String(weighed)); }} />
     {gramsValue > 0 ? <T variant="caption">Logs {portionText}</T> : null}
     {scaled ? <Preview values={scaled} /> : null}
     {product.kcalFromKj ? <Notice icon="swap-horizontal">Calories converted from kilojoules on the label.</Notice> : null}
@@ -302,21 +319,20 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
         {mine.length ? <Section title="Your foods">
           {mine.map((item, index) => <View key={item.key}>
             {index > 0 ? <View style={styles.divider} /> : null}
-            <FoodRow food={item} favorite={favoriteKeys.has(item.key)} onPress={(picked) => {
-              setFood(picked); setFactor(1); setCustom(''); setMode('serving');
-            }} />
+            <FoodRow food={item} favorite={favoriteKeys.has(item.key)} onPress={(picked) => openFood(picked)}
+              onWeigh={(picked) => openFood(picked, true)} />
           </View>)}
         </Section> : null}
         <Section title="Common foods" note="Health Canada · works offline">
           {generic.length ? generic.map((item, index) => <View key={item.key}>
             {index > 0 ? <View style={styles.divider} /> : null}
-            <ResultRow item={item} onPress={pickProduct} />
+            <ResultRow item={item} onPress={pickProduct} onWeigh={(picked) => pickProduct(picked, true)} />
           </View>) : <T variant="caption" style={styles.sectionEmpty}>No common foods match. Try a simpler word, like "rice".</T>}
         </Section>
         <Section title="Packaged products" note="Open Food Facts · Canada">
           {packaged.items.map((item, index) => <View key={item.key}>
             {index > 0 ? <View style={styles.divider} /> : null}
-            <ResultRow item={item} onPress={pickProduct} />
+            <ResultRow item={item} onPress={pickProduct} onWeigh={(picked) => pickProduct(picked, true)} />
           </View>)}
           {packaged.loading ? <T variant="caption" style={styles.sectionEmpty}>Searching products…</T>
             : packaged.error ? <T variant="caption" style={styles.sectionEmpty}>{packaged.error}</T>
@@ -339,9 +355,8 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       : list.length ? <Card padded={false} style={styles.list}>
         {list.map((item, index) => <View key={item.key}>
           {index > 0 ? <View style={styles.divider} /> : null}
-          <FoodRow food={item} favorite={favoriteKeys.has(item.key)} onPress={(picked) => {
-            setFood(picked); setFactor(1); setCustom(''); setMode('serving');
-          }} />
+          <FoodRow food={item} favorite={favoriteKeys.has(item.key)} onPress={(picked) => openFood(picked)}
+            onWeigh={(picked) => openFood(picked, true)} />
         </View>)}
       </Card> : <Empty icon={tab === 'favorites' ? 'star-outline' : 'time-outline'}
         title={query ? 'No matching foods' : tab === 'favorites' ? 'No favorites yet' : 'No recent foods yet'}
@@ -363,7 +378,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
           onPress={() => { setFactor(value); setCustom(''); }}>{factorLabel(value)}</Chip>)}
       </Row>
       <Field label="Other amount" value={custom} onChangeText={setCustom} keyboardType="decimal-pad" placeholder="e.g. 0.75" />
-      {gramsIn(food.amount) ? <ScaleWeigh onUse={(weighed) => setCustom(String(Math.round(weighed / gramsIn(food.amount) * 1000) / 1000))} /> : null}
+      {gramsIn(food.amount) ? <ScaleWeigh key={food.key} autoStart={weighNow} onUse={(weighed) => setCustom(String(Math.round(weighed / gramsIn(food.amount) * 1000) / 1000))} /> : null}
       {amount > 0 ? <>
         <Card padded={false} style={styles.list}>
           {logMeal(saved, { day, meal, factor: amount, makeId: () => 'preview' }).map((item, index) => <View key={index}>
@@ -441,7 +456,9 @@ const styles = StyleSheet.create({
   chipScroller: { marginHorizontal: -20 },
   actions: { gap: space.sm + 4 },
   list: { overflow: 'hidden' },
-  food: { minHeight: 60, paddingHorizontal: space.md, paddingVertical: space.sm + 2, flexDirection: 'row', alignItems: 'center',
+  rowWrap: { flexDirection: 'row', alignItems: 'stretch' },
+  weigh: { width: 52, alignItems: 'center', justifyContent: 'center', borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
+  food: { flex: 1, minHeight: 60, paddingHorizontal: space.md, paddingVertical: space.sm + 2, flexDirection: 'row', alignItems: 'center',
     gap: space.sm + 4 },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: space.md },
   preview: { flexDirection: 'row', backgroundColor: colors.elevated, paddingVertical: space.md, paddingHorizontal: space.sm + 4 },

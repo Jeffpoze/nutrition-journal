@@ -8,7 +8,7 @@ const { checksum } = require('./qnScale');
 const NAME = /^QN-KS/i;
 
 function readKitchen(bytes) {
-  if (bytes.length < 12 || bytes[0] !== 0x10 || checksum(bytes.slice(0, -1)) !== bytes[bytes.length - 1]) return null;
+  if (bytes.length !== 18 || bytes[0] !== 0x10 || bytes[1] !== 0x12 || checksum(bytes.slice(0, -1)) !== bytes[bytes.length - 1]) return null;
   const grams = ((bytes[9] << 8) | bytes[10]) / 10;
   return { grams, steady: (bytes[8] & 0x08) !== 0 };
 }

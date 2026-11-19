@@ -1,66 +1,48 @@
-// "Weigh on scale": connects to the Arboleaf food scale, shows the grams live, and hands over the weight once
-// it's steady. Tare on the scale itself (ON/TARE) before adding food to a bowl.
+// "Weigh on scale": connects to your Arboleaf food scale, shows the grams live as they go up and down, and
+// hands over the weight once it's steady. Tare on the scale itself (ON/TARE) before adding food to a bowl.
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, radius, space } from './theme';
 import { Button, Notice, Row, T, styles as ui } from './ui';
-import { ble, hexOf, permitBluetooth } from './ble';
-import { NAME, readKitchen } from './kitchenScale';
-import { fromHex, NOTIFY, SERVICE } from './qnScale';
+import { readKitchen } from './kitchenScale';
+import { connectScale } from './foodScale';
 
-export function ScaleWeigh({ onUse }) {
-  const [state, setState] = useState('idle'); // idle · finding · connected · error
+export function ScaleWeigh({ onUse, autoStart = false }) {
+  const [state, setState] = useState('idle'); // idle · connecting · connected · error
   const [reading, setReading] = useState(null);
   const [error, setError] = useState('');
-  const device = useRef(null);
+  const disconnect = useRef(null);
   const wasSteady = useRef(false);
 
-  const stop = () => {
-    ble().stopDeviceScan();
-    device.current?.cancelConnection().catch(() => {});
-    device.current = null;
-  };
-  useEffect(() => stop, []);
+  const stop = () => { disconnect.current?.(); disconnect.current = null; };
+  useEffect(() => { if (autoStart) start(); return stop; }, []);
 
   async function start() {
     setError('');
-    if (!(await permitBluetooth())) { setState('error'); return setError('Bluetooth is off for NutriJournal. Allow it in the phone settings.'); }
-    setState('finding');
-    const timeout = setTimeout(() => {
-      ble().stopDeviceScan();
-      setState('error');
-      setError('No food scale found. Turn it on (press ON/TARE), close the Arboleaf app, and try again.');
-    }, 15_000);
-    ble().startDeviceScan(null, null, async (problem, found) => {
-      if (problem) { clearTimeout(timeout); setState('error'); setError(problem.message); return; }
-      if (!found || !NAME.test(found.name ?? found.localName ?? '')) return;
-      clearTimeout(timeout);
-      ble().stopDeviceScan();
-      try {
-        const connected = await found.connect({ timeout: 10_000 });
-        await connected.discoverAllServicesAndCharacteristics();
-        device.current = connected;
-        connected.onDisconnected(() => { device.current = null; setState('idle'); });
-        connected.monitorCharacteristicForService(SERVICE, NOTIFY, (issue, value) => {
-          if (issue) return;
-          const next = readKitchen(fromHex(hexOf(value?.value) ?? ''));
+    setState('connecting');
+    try {
+      disconnect.current = await connectScale({
+        onFrame: (bytes) => {
+          const next = readKitchen(bytes);
           if (!next) return;
-          if (next.steady && next.grams > 0 && !wasSteady.current) Haptics.selectionAsync().catch(() => {});
-          wasSteady.current = next.steady && next.grams > 0;
+          const ready = next.steady && next.grams > 0;
+          if (ready && !wasSteady.current) Haptics.selectionAsync().catch(() => {});
+          wasSteady.current = ready;
           setReading(next);
-        });
-        setState('connected');
-      } catch (issue) {
-        setState('error');
-        setError(`${issue.message}. Close the Arboleaf app: the scale talks to one app at a time.`);
-      }
-    });
+        },
+        onDisconnect: () => { disconnect.current = null; setState('idle'); },
+      });
+      setState('connected');
+    } catch (issue) {
+      setState('error');
+      setError(issue.message);
+    }
   }
 
   if (state === 'idle') return <Button icon="scale-outline" onPress={start}>Weigh on scale</Button>;
-  if (state === 'finding') return <Notice icon="bluetooth-outline" tone={colors.accent}>Looking for your food scale… press ON/TARE to wake it.</Notice>;
+  if (state === 'connecting') return <Notice icon="bluetooth-outline" tone={colors.accent}>Connecting to your food scale… press ON/TARE if it's asleep.</Notice>;
   if (state === 'error') return <View style={styles.box}>
     <Notice tone={colors.danger}>{error}</Notice>
     <Button icon="refresh" onPress={start}>Try again</Button>

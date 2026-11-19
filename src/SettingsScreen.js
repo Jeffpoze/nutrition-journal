@@ -8,6 +8,7 @@ import { Sheet } from './components';
 import { readGoals } from './foods';
 import { labels, units } from './format';
 import { scheduleText } from './training';
+import { FoodScaleCard } from './FoodScaleCard';
 import { scheduleText as doseScheduleText } from './doses';
 
 function SettingRow({ icon, title, body, onPress, disabled }) {
@@ -78,7 +79,7 @@ export function RemindersCard({ choices, routine, doseSchedule, onChange }) {
   </Card>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, reminders, imported = 0, onScaleLab }) {
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, reminders, imported = 0 }) {
   const [draft, setDraft] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -135,10 +136,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
     <T variant="caption" weight="semibold" style={styles.section}>CONNECTIONS</T>
     {sync}
     {health}
-    {onScaleLab ? <Card padded={false}>
-      <SettingRow icon="bluetooth-outline" title="Arboleaf scales (experimental)"
-        body="Scale lab: records what your food and body scales send over Bluetooth, so live readings can be added." onPress={onScaleLab} />
-    </Card> : null}
+    <FoodScaleCard />
     <View style={styles.about}>
       <Image source={require('../assets/wordmark.png')} style={styles.wordmark} resizeMode="contain"
         accessibilityLabel="NutriJournal" />
