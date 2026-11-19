@@ -15,17 +15,23 @@ function readKitchen(bytes) {
 }
 
 // The display units, by the flag in byte 7. The scale cycles fl oz → lb oz → g → ml → milk ml; flags captured
-// from g onward were 0x01 g, 0x02 ml, 0x04 milk ml, 0x08 fl oz. Conversions match the scale's own readings,
-// which cut off rather than round (220 g → 219 ml, 212 milk ml, 7.7 fl oz; 96.5 g → 3.4 fl oz).
-// lb oz has not been captured yet, so it shows grams only.
+// from g onward were 0x01 g, 0x02 ml, 0x04 milk ml, 0x08 fl oz, 0x10 lb oz. Conversions match the scale's own
+// readings, which cut off rather than round (220 g → 219 ml, 212 milk ml, 7.7 fl oz; 96.5 g → 3.4 fl oz).
+const OUNCE = 28.35;
+const POUND = 16 * OUNCE;
 const units = {
   0x02: { label: 'ml', per: 1.0045, decimals: 0 },
   0x04: { label: 'milk ml', per: 1.0377, decimals: 0 },
-  0x08: { label: 'fl oz', per: 28.35, decimals: 1 },
+  0x08: { label: 'fl oz', per: OUNCE, decimals: 1 },
 };
 
 // What the scale's own display reads, or null when it's on grams or a unit not decoded yet.
 function displayValue(grams, unit) {
+  if (unit === 0x10) {
+    const pounds = Math.floor(grams / POUND + 1e-9);
+    const ounces = Math.floor(((grams - pounds * POUND) / OUNCE) * 10 + 1e-9) / 10;
+    return { value: grams / POUND, label: 'lb oz', text: `${pounds} lb ${ounces.toFixed(1)} oz` };
+  }
   const known = units[unit];
   if (!known) return null;
   const factor = 10 ** known.decimals;

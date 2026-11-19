@@ -31,5 +31,7 @@ test("the app shows what the scale's own display reads in ml, milk ml and fl oz"
   assert.equal(kitchen.displayValue(220, 0x08).text, '7.7 fl oz');
   assert.equal(kitchen.displayValue(96.5, 0x08).text, '3.4 fl oz');
   assert.equal(kitchen.displayValue(220, 0x01), null, 'grams need no second number');
-  assert.equal(kitchen.displayValue(220, 0x10), null, 'lb oz is not decoded yet');
+  assert.equal(kitchen.displayValue(220, 0x10).text, '0 lb 7.7 oz');
+  assert.equal(kitchen.displayValue(1000, 0x10).text, '2 lb 3.2 oz');
+  assert.equal(kitchen.displayValue(220, 0x20), null, 'an unknown flag shows grams only');
 });
