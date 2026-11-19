@@ -1,70 +1,55 @@
-# Nutrition Journal
+# NutriJournal
 
-A personal food diary for iPhone and Android, built with Expo and React Native. It stores entries in SQLite on each device.
+A personal food and health journal for iPhone and Android, built with Expo and React Native. Everything is stored in SQLite on each phone; the two phones stay in step through an end-to-end encrypted sync. (The project, package ID and database keep the name Nutrition Journal so upgrades stay in place.)
 
 ## What you can do
 
-- Four tabs: **Today**, **Diary**, **Progress** and **Settings**, with a center **+** for quick actions (log food, scan, manual entry, copy yesterday).
-- Log food from recent foods or favorites in a couple of taps: pick a serving (½, 1, 1½, 2 or any amount) and save to a meal. Each reuse creates its own entry with the values used at that time.
-- Browse any date with the week strip or date picker, copy a past day's foods to today, and remove entries with Undo.
-- Set optional daily goals for calories, protein, fiber, carbs and fat. Progress shows 7- and 30-day averages using only days where the value is complete.
+- **Today:** calorie, protein, fiber and water rings; carbs and fat bars; **Next up** (protein still to go with your best protein-per-calorie foods, a dose that's due, today's workout); quick water for drinks your bottle doesn't track; a note for the day; weight, sleep and steps.
+- **Log food:** recent foods, favorites, saved meals, global search (Health Canada CNF and USDA SR Legacy offline, Open Food Facts products sold in Canada), barcode scanning with a full-screen scanner, and manual entry. Every entry keeps the values used at that time.
+- **Food scale:** add your Arboleaf food scale once in Settings, then tap the scale beside a food (or **Weigh on scale** on its serving). Grams show live; the weight is used once it's steady. The scale's own ml / milk ml / fl oz / lb oz reading is shown alongside; logging always uses grams.
+- **Diary:** any date, a week strip, meal actions (save as a meal, copy to today or tomorrow, move, remove), the day's eating window, a note, and filling in missing macros from similar foods after you review them.
+- **Progress:** 7, 30 or 90 days, everything, or any two dates. Week summary; weight with a 7-day trend and every weigh-in; body composition (body fat, fat mass, lean mass); body scans from your scale app's full report; medication; training.
+- **Training:** an editable routine (the Lazy Bowflex Workout by default), a checklist with sets and a rest timer, per-exercise history, and walks.
+- **Doses:** a dose log and an optional weekly schedule with a one-tap "Taken now". It records what you take; it never suggests doses or timing.
+- **Reminders:** local notifications for workout days and the weekly dose, chosen per phone.
+- **Cronometer:** a one-time move from Servings or Daily Nutrition CSV, with a review of overlaps. Importing again never duplicates entries.
 
-- Log and edit meals with calories, protein, carbs, fat and fiber. Review totals by date.
-- Scan a packaged food barcode or type it in. Open Food Facts supplies the product name, brand, package size and available nutrition per 100 g, scaled to the serving weight you enter. Labels that list only kilojoules are converted to calories, and missing nutrients stay blank. Barcode lookups send the barcode to Open Food Facts. Manual logging works offline.
-- See which nutrients are missing from a day's entries, so a partial total isn't mistaken for a complete one.
-- Import Cronometer Servings or Daily Nutrition CSV files through the device file picker. The review screen shows new entries, updates, invalid rows and possible overlaps. Your CSV is parsed on the device.
-- Reimport overlapping date ranges without duplicating matching servings. Identical servings in the same file retain their occurrence counts. Similar manually logged foods and changed portions are held for review.
-- Keep a Cronometer daily total or individual food entries for a date. The importer prevents adding both. A Servings export with no nutrition columns still imports the foods and counts their calories as missing. Daily Nutrition totals are useful on dates where you only want the historical totals.
+## Apple Health and sync
+
+The iPhone reads Apple Health (read-only): weight, body fat and lean mass from your scale, water, sleep, steps, heart data and Health app medications. Apple Health has no types for skeletal muscle, body water or visceral fat; those come from body scans.
+
+Sync runs through a Cloudflare Worker and D1 (`sync-worker/`) that only ever stores encrypted items. Pair the phones once with a QR code (Settings › Sync between phones); the key stays in the iOS Keychain / Android Keystore. It syncs on open, after changes, every minute while open, and in the background when the system allows. The newest change wins, deletions included.
 
 ## Back up and restore
 
-Android phone backups don't include the diary (`allowBackup` is off), so save your own backup file:
-
-- **Save backup** writes every entry (including removal markers), favorites and goals to a JSON file and opens the share sheet. Save it to Files, Drive or another place you trust. It contains your food entries, so treat it as private.
-- **Restore backup** merges a backup into the diary on this phone. It adds missing entries and applies removals from the backup. It keeps this phone's version of entries that exist in both, and never deletes entries that are only on this phone. A Cronometer daily total and individual foods are never combined on one date. Restoring the same file twice adds nothing.
+Settings › **Save backup** writes everything (entries and removal markers, favorites, goals, workouts, doses, meals, water, notes, body scans and Apple Health samples) to a JSON file. **Restore backup** merges a file into this phone: it adds what's missing and never deletes anything only on this phone. Treat backups as private.
 
 ## Upgrades and the database
 
-The diary is stored in `nutrition-journal.db`. `src/storage.js` holds numbered migrations and records the applied version in `PRAGMA user_version`. Add a new migration at the end for every schema change; never edit a released one. `test/storage.test.js` opens a database shaped exactly like v0.1.0 and checks that it upgrades without losing entries or removals.
+`src/storage.js` holds numbered migrations and records the applied one in `PRAGMA user_version`. Add a migration at the end for every schema change; never edit a released one. Tests open a database shaped like v0.1.0 and check it upgrades without losing anything.
 
 ## Run and verify
 
-Requires Node 22.13 or later and npm.
+Requires Node 22.13 or later.
 
 ```sh
 npm ci
+npm run lint
 npm test
-npm run bundle
 npm start
 ```
 
-The tests exercise CSV parsing, duplicate handling, database upgrades, backup and restore, barcode product handling and number parsing. They use synthetic data only. The bundle command checks Metro compilation for Android and iOS. Camera, file picker and storage should be smoke-tested on a physical phone.
+Tests use synthetic data and real scale frames only. CI also builds the Release app for an Android emulator and checks it opens and stays running.
 
-## Download the Pixel APK from GitHub
+## Releases (Pixel)
 
-Once published, download `NutritionJournal.apk` from [Releases](../../releases) while signed into GitHub with access to this private repo. The standalone APK works without Expo or weekly renewal.
+Merging into `main` (or running [Android APK](../../actions/workflows/android-apk.yml) on `main`) builds, signs and publishes `NutritionJournal.apk` to [Releases](../../releases), tagged with `expo.version`. The build number is the commit count, so every release updates in place. Signing uses the `ANDROID_SIGNING_PACK` repository secret from `scripts/setup-android-signing.sh`; reuse the same key for every release. A manual run on another branch builds a signed test APK without publishing.
 
-To publish the first release:
-
-1. On your Mac, run `bash scripts/setup-android-signing.sh` from a current copy of the repo. If GitHub CLI is already signed in, the script can save the repository secret directly. Otherwise, it copies the signing pack to your clipboard.
-2. If prompted, open [Actions repository secrets](../../settings/secrets/actions), choose **New repository secret**, and save it as `ANDROID_SIGNING_PACK`. Clear your clipboard after saving. Keep the private local backup the script identifies.
-3. Open [Android APK](../../actions/workflows/android-apk.yml) in GitHub and choose **Run workflow** on `main`. The workflow builds the standalone arm64 APK, signs and verifies it, then attaches it to the GitHub release.
-
-For subsequent releases, increase `expo.version` and `expo.android.versionCode` in `app.json` (v0.1.0 shipped with versionCode 1, v0.2.0 with 2, v0.3.0 with 3), and reuse the same signing secret so the APK updates in place. Before publishing, install the new APK over the previous release on a phone with diary data and confirm the entries are still there.
-
-## Build with Expo
-
-The preview profile creates an installable Android APK and an internal iOS build. EAS requires an Expo account and platform signing credentials. Reuse the same Android signing key for upgrades.
+## iPhone builds
 
 ```sh
-npx eas-cli login
-npx eas-cli build:configure
-npx eas-cli build --platform android --profile preview
-npx eas-cli build --platform ios --profile preview
+npx expo prebuild --platform ios
+scripts/reinstall-iphone.sh --force
 ```
 
-For an internal iPhone build, use Apple Developer signing and register the iPhone with `npx eas-cli device:create` before building. The APK can be installed directly on the Pixel without weekly sideload renewal.
-
-## Health data and device sync
-
-The first version keeps each phone's journal on that device. Apple Health access requires an iPhone companion with HealthKit permission. A future sync layer can share selected records from that iPhone with the Pixel, and Android Health Connect can provide Android-side data. Nutrition sync should preserve source identifiers and route overlapping records through the same review process as CSV imports.
+Builds signed with a free Apple account stop opening after 7 days. `scripts/reinstall-iphone.sh` re-signs and reinstalls when the installed build has under 2 days left; `scripts/com.jeffpoze.nutritionjournal.reinstall.plist` runs it daily from launchd. The iPhone needs to be on the same Wi-Fi (or a cable) and the Mac awake.

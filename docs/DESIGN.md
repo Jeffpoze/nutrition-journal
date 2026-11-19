@@ -59,10 +59,17 @@ Drawn from Make Interfaces Feel Better, Hallmark, UI UX Pro Max and Mobile App U
 
 Navigation: four tabs, Today, Diary, Progress and Settings, the same on iPhone and Pixel. Design Today and Log food first: scan → adjust serving → save → see totals update.
 
-## Training (planned)
+## Training
 
-- A reusable, editable workout template for the Bowflex PR3000 routine, scheduled Monday, Wednesday and Friday. The exact five exercises must be confirmed before seeding.
-- Quick checklist completion with optional per-set reps and resistance, showing last performance beside each exercise. In-progress sessions survive closing the app.
-- Manual walking log with duration and optional distance. Later, Apple Health and Health Connect workouts and steps, with source preserved and manual/imported overlaps flagged.
+- The Lazy Bowflex Workout (Mon/Wed/Fri) is the default routine and can be edited: name, days, time, exercises and their order. Past sessions keep the exercises they had.
+- Checklist completion with optional reps and resistance per set, a 45-second rest countdown after each set, last performance beside each exercise, and a full per-exercise history with the heaviest set. In-progress sessions survive closing the app.
+- Walks are logged by hand (minutes, optional distance); steps keep coming from Apple Health.
 - Exercise is shown separately from nutrition. Calories logged stay food intake; estimated burn never raises the food budget.
-- Order: checklist and history first; rest timers, reminders and activity imports after that works on both phones.
+
+## v0.4 additions
+
+- **Today** leads with the rings, then Next up (protein to go, a dose that's due, the workout), then meals, water, the day's note and body stats.
+- **Food scale:** a live gram readout with a clear steady state (white text, a light tap, a VoiceOver announcement); the button to use the weight only unlocks when steady. Grams are what's logged; the scale's own unit is shown as a caption.
+- **Doses** never suggest amounts or timing. The schedule only records what the prescriber set, to drive the reminder and the one-tap log.
+- **Body scans** show values exactly as the scale app's report wrote them. Nothing is estimated or recomputed.
+- Tap targets are at least 44 pt (chips and segments included); text scales up to 2× (hero numbers 1.3×).
