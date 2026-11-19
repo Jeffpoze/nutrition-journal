@@ -4,7 +4,7 @@ const { validDay, nutrients } = require('./diary');
 // Older formats still restore.
 const FORMAT = 3;
 // Sync state belongs to the phone that read Apple Health, so it never travels in a backup.
-const deviceSettings = new Set(['healthAnchors', 'healthConnected', 'healthLastSync', 'healthCopiedFrom']);
+const deviceSettings = new Set(['healthAnchors', 'healthConnected', 'healthLastSync', 'healthCopiedFrom', 'syncCursor', 'syncLast']);
 const sources = new Set(['manual', 'cronometer', 'summary']);
 const text = (value) => value === undefined || typeof value === 'string';
 

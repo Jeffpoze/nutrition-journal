@@ -10,6 +10,7 @@ import { Sheet } from './components';
 import { filterFoods, logMeal, mealOrder, mealTotals, reuseFood } from './foods';
 import { numberOrNull } from './diary';
 import { lookupBarcode, scaleProduct } from './barcode';
+import Scanner from './Scanner';
 import { searchGeneric, searchPackaged } from './foodSearch';
 import { labels, longDay, number, units } from './format';
 
@@ -422,22 +423,8 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       <T variant="caption">Leave a value blank if you don't know it. 0 means a measured zero.</T>
     </>}
 
-    <Modal visible={camera} onRequestClose={() => setCamera(false)} animationType="slide">
-      <SafeAreaView style={styles.camera}>
-        <CameraView style={ui.grow} barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'itf14'] }}
-          onBarcodeScanned={({ data }) => {
-            if (scanned.current) return;
-            scanned.current = true;
-            setCamera(false);
-            setBarcode(data);
-            lookup(data);
-          }} />
-        <View style={styles.cameraBar}>
-          <T style={ui.grow}>Point at the barcode on the package.</T>
-          <Button icon="close" onPress={() => setCamera(false)}>Close</Button>
-        </View>
-      </SafeAreaView>
-    </Modal>
+    <Scanner visible={camera} onClose={() => setCamera(false)} onType={() => setCamera(false)}
+      onScan={(data) => { setCamera(false); setBarcode(data); lookup(data); }} />
   </Sheet>;
 }
 

@@ -1,0 +1,9 @@
+name = "nutrition-journal-sync"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# D1 database created with `npx wrangler d1 create nutrition-journal-sync`.
+[[d1_databases]]
+binding = "DB"
+database_name = "nutrition-journal-sync"
+database_id = "3b59fe66-4bc6-4453-9665-ace020bc982e"

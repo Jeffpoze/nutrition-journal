@@ -22,6 +22,9 @@ import WorkoutSheet from './WorkoutSheet';
 import { connectHealth, fetchHealthChanges, fetchMedicationDoses, healthSupported } from './health';
 import { BodyCard, DoseSheet, DosesCard, HealthSettings, WeightCard } from './BodyViews';
 import { TodayDashboard } from './Dashboard';
+import { eraseServerCopy, joinPairing, leavePairing, loadPairing, pendingCount, startPairing, syncNow, syncUrl } from './syncClient';
+import { readPairingCode } from './sync';
+import { JoinSheet, PairingSheet, SyncCard } from './SyncViews';
 import { dailyTotals } from './healthData';
 import { dayTotals } from './foods';
 import { defaultRoutine, progress as workoutProgress, startSession, weekCount } from './training';
@@ -92,10 +95,16 @@ function Journal() {
   const [meals, setMeals] = useState([]);
   const [building, setBuilding] = useState(null);
   const settingsRef = useRef({});
+  const [syncStatus, setSyncStatus] = useState({ configured: Boolean(syncUrl), paired: false, last: null, pending: 0 });
+  const [pairCode, setPairCode] = useState(null);
+  const [joining, setJoining] = useState(false);
+  const syncTimer = useRef(null);
+  const syncRunning = useRef(false);
+  const reloadRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async ({ fromSync = false } = {}) => {
     const [all, favs, prefs, sessions, health, doseList, mealList] = await Promise.all([storage.readEntries(db), storage.readFavorites(db),
       storage.readSettings(db), storage.readRecords(db, 'workouts'), storage.readHealthSamples(db), storage.readRecords(db, 'doses'),
       storage.readRecords(db, 'meals')]);
@@ -105,6 +114,7 @@ function Journal() {
     setHealthRecords(health);
     setDoses(doseList.sort((a, b) => (a.takenAt < b.takenAt ? 1 : -1)));
     settingsRef.current = prefs;
+    if (!fromSync) scheduleSync();
     setFavorites(favs);
     setSettings(prefs);
   }, [db]);
@@ -112,6 +122,75 @@ function Journal() {
   useEffect(() => {
     reload().catch((error) => Alert.alert('Could not read the journal', error.message));
   }, [reload]);
+  reloadRef.current = reload;
+
+  async function refreshSync() {
+    const pairing = await loadPairing().catch(() => null);
+    const row = await db.getFirstAsync("SELECT value FROM settings WHERE key = 'syncLast'");
+    setSyncStatus({ configured: Boolean(syncUrl), paired: Boolean(pairing), last: row ? JSON.parse(row.value) : null, pending: await pendingCount(db) });
+  }
+
+  // Sync runs shortly after local changes, on open, and every minute while the app is open.
+  // It never blocks saving: changes wait in the log and upload when the connection is back.
+  function scheduleSync(delay = 2500) {
+    clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(runSyncNow, delay);
+  }
+
+  async function runSyncNow({ loud = false } = {}) {
+    if (syncRunning.current) return;
+    syncRunning.current = true;
+    try {
+      const result = await syncNow(db);
+      if (result?.pulled) await reloadRef.current({ fromSync: true });
+      if (loud) setToast({ message: result ? `Synced · ${result.pushed} sent, ${result.pulled} received` : 'Sync is off on this phone' });
+    } catch (error) {
+      if (loud) Alert.alert('Sync', error.message);
+    } finally {
+      syncRunning.current = false;
+      refreshSync().catch(() => {});
+    }
+  }
+
+  useEffect(() => {
+    scheduleSync(500);
+    const timer = setInterval(() => { if (AppState.currentState === 'active') runSyncNow(); }, 60_000);
+    return () => { clearInterval(timer); clearTimeout(syncTimer.current); };
+  }, []);
+
+  function startSync() {
+    run(async () => {
+      const code = await startPairing(db);
+      setPairCode(code);
+      await refreshSync();
+      runSyncNow();
+    });
+  }
+
+  function joinSync(code) {
+    readPairingCode(code);
+    run(async () => {
+      await joinPairing(db, code);
+      setJoining(false);
+      setToast({ message: 'Paired · bringing in data from your other phone' });
+      await runSyncNow({ loud: false });
+      await reload({ fromSync: true });
+    });
+  }
+
+  function leaveSync() {
+    Alert.alert('Stop syncing on this phone?', 'Data on this phone stays. The other phone keeps syncing with the server.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Stop', style: 'destructive', onPress: () => run(async () => { await leavePairing(db); await refreshSync(); }) },
+    ]);
+  }
+
+  function eraseSync() {
+    Alert.alert('Delete the synced copy?', 'The encrypted copy on the server is deleted and sync stops here. Data on each phone stays. The other phone will need to pair again.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => run(async () => { await eraseServerCopy(db); await refreshSync(); }) },
+    ]);
+  }
 
   // Keep "Today" correct when the app comes back after midnight, and pick up new Health data.
   useEffect(() => {
@@ -119,6 +198,7 @@ function Journal() {
       if (state !== 'active') return;
       setToday(localDay());
       if (settingsRef.current.healthConnected) syncHealth({ quiet: true });
+      scheduleSync(300);
     });
     return () => subscription.remove();
   }, []);
@@ -534,6 +614,9 @@ function Journal() {
         </>} />}
       {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appVersion} bodyGoals={settings.bodyGoals}
         onSaveBodyGoals={(value) => run(async () => { await storage.writeSetting(db, 'bodyGoals', value); await reload(); })}
+        sync={<SyncCard status={syncStatus} busy={busy} onStart={startSync} onJoin={() => setJoining(true)}
+          onSyncNow={() => runSyncNow({ loud: true })} onShowCode={() => run(async () => setPairCode((await loadPairing())?.code ?? null))}
+          onLeave={leaveSync} onErase={eraseSync} />}
         health={<HealthSettings supported={healthSupported} copied={settings.healthCopiedFrom} connected={Boolean(settings.healthConnected)} lastSync={settings.healthLastSync}
           records={healthRecords} errors={healthErrors} busy={busy} onConnect={connect} onSync={() => syncHealth()} onDisconnect={disconnect} />}
         onSaveGoals={(value) => run(async () => { await storage.writeSetting(db, 'goals', value); await reload(); })}
@@ -546,6 +629,8 @@ function Journal() {
     <LogFoodSheet visible={Boolean(log)} day={log?.day ?? today} initialMeal={log?.meal} initialMode={log?.mode}
       initialFood={log?.food} editing={log?.editing} recents={recents} favorites={favorites} savedMeals={meals} makeId={randomUUID}
       onClose={() => setLog(null)} onSave={saveEntry} onSaveMany={saveMany} onDeleteMeal={deleteMeal} />
+    <PairingSheet code={pairCode} onClose={() => setPairCode(null)} />
+    <JoinSheet visible={joining} onClose={() => setJoining(false)} onJoin={joinSync} />
     <MealBuilder group={building} onClose={() => setBuilding(null)} onSave={saveMeal} />
     <EntrySheet entry={open} favorite={open ? favoriteKeys.has(foodKey(open)) : false} onClose={() => setOpen(null)}
       onRemove={remove} onFavorite={toggleFavorite}

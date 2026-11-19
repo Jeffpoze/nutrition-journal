@@ -52,7 +52,25 @@ const migrations = [
      hidden INTEGER NOT NULL DEFAULT 0,
      payload TEXT NOT NULL
    );`,
+  // 6 (v0.3.0): change log for sync. Every local write stamps its record; pending ones are uploaded.
+  `CREATE TABLE IF NOT EXISTS sync_changes (
+     kind TEXT NOT NULL,
+     id TEXT NOT NULL,
+     updated INTEGER NOT NULL,
+     pending INTEGER NOT NULL,
+     PRIMARY KEY (kind, id)
+   );
+   CREATE INDEX IF NOT EXISTS sync_changes_pending ON sync_changes(pending);`,
 ];
+
+// Records the latest local change to a record so sync can upload it. Stamps only move forward.
+const syncedSettings = new Set(['goals', 'bodyGoals', 'routine']);
+async function touch(db, kind, id) {
+  await db.runAsync(`INSERT INTO sync_changes (kind, id, updated, pending) VALUES (?, ?, ?, 1)
+    ON CONFLICT(kind, id) DO UPDATE SET updated = MAX(excluded.updated, sync_changes.updated + 1), pending = 1`,
+  kind, String(id), Date.now());
+}
+const recordKind = { workouts: 'workout', doses: 'dose', meals: 'meal' };
 
 // Workouts and doses share one shape: a JSON payload per id, newest first, removal as a marker.
 const records = new Set(['workouts', 'doses', 'meals']);
@@ -70,10 +88,12 @@ async function putRecord(db, name, record) {
   await db.runAsync(`INSERT INTO ${table(name)} (id, day, payload) VALUES (?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET day = excluded.day, payload = excluded.payload WHERE hidden = 0`,
   record.id, record.day, JSON.stringify(record));
+  await touch(db, recordKind[name], record.id);
 }
 
 async function hideRecord(db, name, id) {
   await db.runAsync(`UPDATE ${table(name)} SET hidden = 1 WHERE id = ?`, id);
+  await touch(db, recordKind[name], id);
 }
 
 async function initialize(db) {
@@ -106,15 +126,18 @@ async function putEntry(db, entry) {
     ON CONFLICT(id) DO UPDATE SET day = excluded.day, payload = excluded.payload
     WHERE entries.hidden = 0
   `, entry.id, entry.day, hidden ? 1 : 0, JSON.stringify(payload));
+  await touch(db, 'entry', entry.id);
 }
 
 async function hideEntry(db, id) {
   await db.runAsync('UPDATE entries SET hidden = 1 WHERE id = ?', id);
+  await touch(db, 'entry', id);
 }
 
 // Only for Undo right after a removal on this phone.
 async function unhideEntry(db, id) {
   await db.runAsync('UPDATE entries SET hidden = 0 WHERE id = ?', id);
+  await touch(db, 'entry', id);
 }
 
 async function readSettings(db) {
@@ -125,6 +148,7 @@ async function readSettings(db) {
 async function writeSetting(db, key, value) {
   await db.runAsync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     key, JSON.stringify(value));
+  if (syncedSettings.has(key)) await touch(db, 'setting', key);
 }
 
 async function readFavorites(db) {
@@ -136,20 +160,29 @@ async function putFavorite(db, food, createdAt = new Date().toISOString()) {
   const { key, createdAt: _ignored, lastDay, ...payload } = food;
   await db.runAsync('INSERT INTO favorites (key, payload, created_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING',
     key, JSON.stringify(payload), createdAt);
+  await touch(db, 'favorite', key);
 }
 
 async function removeFavorite(db, key) {
   await db.runAsync('DELETE FROM favorites WHERE key = ?', key);
+  await touch(db, 'favorite', key);
 }
 
 // Applies one sync batch: new or changed samples are upserted, samples deleted in Health are removed.
+// Health samples sync as one bucket per type and day, which keeps the number of uploads small.
 async function applyHealthChanges(db, { records = [], deleted = [] }) {
+  const buckets = new Set(records.map((record) => `${record.type}|${record.day}`));
+  for (const id of deleted) {
+    const row = await db.getFirstAsync('SELECT type, day FROM health_samples WHERE id = ?', id);
+    if (row) buckets.add(`${row.type}|${row.day}`);
+  }
   for (const record of records) {
     await db.runAsync(`INSERT INTO health_samples (id, type, day, payload) VALUES (?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET type = excluded.type, day = excluded.day, payload = excluded.payload`,
     record.id, record.type, record.day, JSON.stringify(record));
   }
   for (const id of deleted) await db.runAsync('DELETE FROM health_samples WHERE id = ?', id);
+  for (const bucket of buckets) await touch(db, 'health', bucket);
 }
 
 async function readHealthSamples(db, { types, sinceDay } = {}) {
@@ -163,11 +196,13 @@ async function readHealthSamples(db, { types, sinceDay } = {}) {
 }
 
 async function clearHealthSamples(db) {
+  const buckets = await db.getAllAsync('SELECT DISTINCT type, day FROM health_samples');
   await db.runAsync('DELETE FROM health_samples');
+  for (const { type, day } of buckets) await touch(db, 'health', `${type}|${day}`);
 }
 
 module.exports = {
   applyHealthChanges, readHealthSamples, clearHealthSamples,
   initialize, readEntries, putEntry, hideEntry, unhideEntry, readSettings, writeSetting,
-  readFavorites, putFavorite, removeFavorite, readRecords, putRecord, hideRecord, schemaVersion: migrations.length,
+  readFavorites, putFavorite, removeFavorite, readRecords, putRecord, hideRecord, syncedSettings, schemaVersion: migrations.length,
 };

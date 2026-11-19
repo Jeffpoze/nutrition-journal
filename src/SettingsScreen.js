@@ -54,7 +54,7 @@ function BodyGoals({ value, onSave }) {
   </Card>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health }) {
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync }) {
   const [draft, setDraft] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -101,6 +101,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
         body="Merges a backup into this diary. Nothing here is deleted except entries removed in the backup." onPress={onRestore} disabled={busy} />
     </Card>
     <T variant="caption" weight="semibold" style={styles.section}>CONNECTIONS</T>
+    {sync}
     {health}
     <View style={styles.about}>
       <Image source={require('../assets/wordmark.png')} style={styles.wordmark} resizeMode="contain"

@@ -38,7 +38,11 @@
           "NSHealthUpdateUsageDescription": false,
           "background": false
         }
-      ]
-    ]
+      ],
+      "expo-secure-store"
+    ],
+    "extra": {
+      "syncUrl": "https://nutrition-journal-sync.jeffpoze.workers.dev"
+    }
   }
 }
