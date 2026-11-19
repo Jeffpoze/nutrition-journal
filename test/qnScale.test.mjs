@@ -1,0 +1,36 @@
+// Qingniu scale frames: checksum, the handshake replies, and reading a measurement. Sample frames are from the
+// public protocol notes plus the hello frame an Arboleaf CS10E sends (its MAC bytes replaced).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const qn = require('../src/qnScale.js');
+const hex = (bytes) => Buffer.from(bytes).toString('hex');
+
+test('a hello frame is answered with units (kg) and the current time', () => {
+  const body = qn.fromHex('1214ff112233445566120f3000020503e06f2b');
+  const hello = [...body, qn.checksum(body)];
+  const reply = qn.respond(hello, new Date(2026, 10, 19, 10, 30));
+  assert.equal(reply.kind, 'hello');
+  assert.equal(reply.version, 0xff);
+  assert.equal(hex(reply.replies[0]), '1309ff01100000002c');
+  assert.equal(reply.replies[1][0], 0x02);
+  // 2026-11-19 10:30 local is 848,399,400 seconds after 2000-01-01 local.
+  assert.equal(Buffer.from(reply.replies[1].slice(1)).readUInt32LE(), 848399400);
+});
+
+test('settings accepted is answered with a time sync carrying a checksum', () => {
+  const accepted = qn.fromHex('1406ff0001') ;
+  const frame = [...accepted, qn.checksum(accepted)];
+  const [sync] = qn.respond(frame).replies;
+  assert.equal(sync[0], 0x20);
+  assert.equal(sync[1], 0x08);
+  assert.ok(qn.valid(sync));
+});
+
+test('a measurement gives weight, the steady flag and impedances; bad checksums are ignored', () => {
+  const { reading } = qn.respond(qn.fromHex('100b151fae01021501e400fa'));
+  assert.deepEqual([reading.kg, reading.lb, reading.steady, reading.impedance], [81.1, 178.8, true, [533, 484]]);
+  assert.equal(qn.respond(qn.fromHex('100b151fae01021501e400fb')).kind, 'invalid');
+});

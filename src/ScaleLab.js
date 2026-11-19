@@ -8,6 +8,9 @@ import { File, Paths } from 'expo-file-system';
 import { colors, radius, space } from './theme';
 import { Button, Notice, Row, T, styles as ui } from './ui';
 import { Sheet } from './components';
+import * as qn from './qnScale';
+
+const toBase64 = (bytes) => btoa(String.fromCharCode(...bytes));
 
 const hex = (base64) => {
   if (!base64) return null;
@@ -41,6 +44,8 @@ export function ScaleLab({ visible, onClose }) {
   const [error, setError] = useState('');
   const log = useRef([]);
   const [count, setCount] = useState(0);
+  const [live, setLive] = useState(null);
+  const lastReply = useRef({});
   const started = useRef(0);
 
   const record = (event) => {
@@ -87,6 +92,25 @@ export function ScaleLab({ visible, onClose }) {
     });
   }
 
+  // Qingniu handshake: answer the scale's hello and settings frames so it starts sending the weight.
+  // The scale repeats a frame until it is answered, so each answer is sent at most once a second.
+  async function answer(device, data) {
+    const result = qn.respond(qn.fromHex(data));
+    if (result.kind === 'measurement') setLive(result.reading);
+    if (!result.replies.length) return;
+    const now = Date.now();
+    if (now - (lastReply.current[result.kind] ?? 0) < 1000) return;
+    lastReply.current[result.kind] = now;
+    for (const reply of result.replies) {
+      try {
+        await device.writeCharacteristicWithResponseForService(qn.SERVICE, qn.WRITE, toBase64(reply));
+        record({ kind: 'write', uuid: qn.WRITE, value: hex(toBase64(reply)), after: result.kind });
+      } catch (problem) {
+        record({ kind: 'error', uuid: qn.WRITE, message: problem.message, after: result.kind });
+      }
+    }
+  }
+
   async function listen(id) {
     ble().stopDeviceScan();
     setState('connecting');
@@ -104,7 +128,9 @@ export function ScaleLab({ visible, onClose }) {
           if (characteristic.isNotifiable || characteristic.isIndicatable) {
             characteristic.monitor((problem, value) => {
               if (problem) return record({ kind: 'error', uuid: characteristic.uuid, message: problem.message });
-              record({ kind: 'notify', uuid: characteristic.uuid, value: hex(value?.value) });
+              const data = hex(value?.value);
+              record({ kind: 'notify', uuid: characteristic.uuid, value: data });
+              if (characteristic.uuid.toLowerCase() === qn.NOTIFY && data) answer(device, data);
             });
           }
         }
@@ -134,6 +160,10 @@ export function ScaleLab({ visible, onClose }) {
     </Row>
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
     {state === 'listening' ? <Notice icon="radio-outline" tone={colors.accent}>Listening. Weigh something now, then again with a different weight.</Notice> : null}
+    {live ? <View style={styles.live}>
+      <T variant="hero" style={styles.tabular}>{live.lb.toFixed(1)}</T>
+      <T variant="caption">{`lb · ${live.kg.toFixed(2)} kg · ${live.steady ? 'steady' : 'settling…'} · impedance ${live.impedance.join(' / ')} Ω`}</T>
+    </View> : null}
     {list.map((device) => <View key={device.id} style={styles.device}>
       <Row>
         <View style={ui.grow}>
@@ -149,5 +179,7 @@ export function ScaleLab({ visible, onClose }) {
 }
 
 const styles = StyleSheet.create({
+  live: { alignItems: 'center', gap: 2, padding: space.md, borderRadius: radius.control, backgroundColor: colors.elevated },
+  tabular: { fontVariant: ['tabular-nums'] },
   device: { padding: space.sm + 4, borderRadius: radius.control, backgroundColor: colors.elevated },
 });
