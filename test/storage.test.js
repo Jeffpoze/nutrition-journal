@@ -124,3 +124,17 @@ test('workouts and doses are saved, updated and removed with lasting markers', a
   assert.equal((await storage.readRecords(db, 'doses')).length, 0);
   await assert.rejects(storage.readRecords(db, 'entries; DROP TABLE entries'), /Unknown record type/);
 });
+
+test('repeated Health reads never duplicate samples, and Health deletions are applied', async () => {
+  const db = open();
+  await initialize(db);
+  const record = { id: 'HK-1', type: 'weight', day: '2026-11-18', value: 180, unit: 'lb', source: 'Example Scale' };
+  await storage.applyHealthChanges(db, { records: [record, { ...record, id: 'HK-2', day: '2026-11-19' }] });
+  await storage.applyHealthChanges(db, { records: [record] });
+  assert.equal((await storage.readHealthSamples(db, { types: ['weight'] })).length, 2);
+  await storage.applyHealthChanges(db, { deleted: ['HK-1'] });
+  assert.deepEqual((await storage.readHealthSamples(db)).map((item) => item.id), ['HK-2']);
+  assert.equal((await storage.readHealthSamples(db, { sinceDay: '2026-11-20' })).length, 0);
+  await storage.clearHealthSamples(db);
+  assert.equal((await storage.readHealthSamples(db)).length, 0);
+});

@@ -19,7 +19,41 @@ function SettingRow({ icon, title, body, onPress, disabled }) {
   </Press>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version }) {
+// Weight and water goals are personal settings, never part of the app's code.
+function BodyGoals({ value, onSave }) {
+  const [weight, setWeight] = useState('');
+  const [date, setDate] = useState('');
+  const [water, setWater] = useState('');
+  const [error, setError] = useState('');
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    setWeight(value?.weight ? String(value.weight) : '');
+    setDate(value?.date ?? '');
+    setWater(value?.water ? String(value.water) : '');
+  }, [value]);
+  const change = (setter) => (text) => { setter(text); setDirty(true); };
+  function save() {
+    const read = (text) => (text.trim() ? Number(text.replace(',', '.')) : null);
+    const goal = { weight: read(weight), date: date.trim() || null, water: read(water) };
+    if ([goal.weight, goal.water].some((item) => item !== null && !(item > 0))) return setError('Goals must be positive numbers or left blank.');
+    if (goal.date && !/^\d{4}-\d{2}-\d{2}$/.test(goal.date)) return setError('Enter the goal date as YYYY-MM-DD.');
+    setError('');
+    setDirty(false);
+    onSave(goal);
+  }
+  return <Card>
+    <T weight="semibold">Body goals</T>
+    <View style={styles.grid}>
+      <View style={styles.cell}><Field label="Goal weight (lb)" value={weight} onChangeText={change(setWeight)} keyboardType="decimal-pad" placeholder="No goal" /></View>
+      <View style={styles.cell}><Field label="By date" value={date} onChangeText={change(setDate)} placeholder="YYYY-MM-DD" autoCapitalize="none" /></View>
+      <View style={styles.cell}><Field label="Water per day (mL)" value={water} onChangeText={change(setWater)} keyboardType="number-pad" placeholder="No goal" /></View>
+    </View>
+    {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
+    <Button kind={dirty ? 'primary' : 'secondary'} onPress={save} disabled={!dirty}>{dirty ? 'Save body goals' : 'Body goals saved'}</Button>
+  </Card>;
+}
+
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health }) {
   const [draft, setDraft] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -52,6 +86,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
         {saved && !dirty ? 'Goals saved' : 'Save goals'}
       </Button>
     </Card>
+    <BodyGoals value={bodyGoals} onSave={onSaveBodyGoals} />
     <T variant="caption" weight="semibold" style={styles.section}>YOUR DATA</T>
     <Card padded={false}>
       <SettingRow icon="cloud-download-outline" title="Import from Cronometer"
@@ -64,9 +99,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
         body="Merges a backup into this diary. Nothing here is deleted except entries removed in the backup." onPress={onRestore} disabled={busy} />
     </Card>
     <T variant="caption" weight="semibold" style={styles.section}>CONNECTIONS</T>
-    <Card padded={false}>
-      <SettingRow icon="heart-outline" title="Apple Health and phone sync" body="Planned. Read-only weight import comes first." disabled />
-    </Card>
+    {health}
     <View style={styles.about}>
       <Image source={require('../assets/wordmark.png')} style={styles.wordmark} resizeMode="contain"
         accessibilityLabel="NutriJournal" />

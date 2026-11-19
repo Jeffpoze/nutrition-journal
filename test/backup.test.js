@@ -61,3 +61,17 @@ test('v0.2.0 backups still restore, and favorites and goals merge without overwr
   assert.deepEqual(extras.settings, { units: 'lb' });
   assert.throws(() => readBackup(JSON.stringify({ app: 'nutrition-journal', format: 2, entries: [], favorites: [{}] })), /favorites/);
 });
+
+test('backups carry workouts, doses and Health samples, but not Health sync state', () => {
+  const backup = readBackup(buildBackup([], { ...meta,
+    settings: { goals: { kcal: 2000 }, healthAnchors: { weight: 'x' }, healthConnected: true },
+    workouts: [{ id: 'w1', day: '2026-11-16' }, { id: 'w2', day: '2026-11-18' }],
+    doses: [{ id: 'd1', day: '2026-11-17' }],
+    health: [{ id: 'HK-1', day: '2026-11-18', type: 'weight' }] }));
+  assert.deepEqual(Object.keys(backup.settings), ['goals']);
+  const extras = restoreExtras(backup, { favorites: [], settings: {}, workouts: [{ id: 'w1' }], doses: [] });
+  assert.deepEqual(extras.workouts.map((item) => item.id), ['w2']);
+  assert.deepEqual(extras.doses.map((item) => item.id), ['d1']);
+  assert.equal(extras.health.length, 1);
+  assert.throws(() => readBackup(JSON.stringify({ app: 'nutrition-journal', format: 3, entries: [], health: [{}] })), /health/);
+});

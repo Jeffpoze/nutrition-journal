@@ -59,13 +59,14 @@ function WorkoutCard({ routine, day, session, week, onStart }) {
   </Card>;
 }
 
-export function TodayScreen({ day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout }) {
+export function TodayScreen({ day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard }) {
   const visible = entries.filter((entry) => !entry.hidden);
   const totals = dayTotals(visible);
   const summary = visible.find((entry) => entry.source === 'summary');
   return <Screen title="Today" subtitle={longDay(day)}
     right={<IconButton icon="barcode-outline" label="Scan a barcode" onPress={onScan} filled tone={colors.accent} />}>
-    <NutritionSummary totals={totals} goals={goals} empty={!visible.length} onSetGoals={onSetGoals} />
+    {dashboard ?? <NutritionSummary totals={totals} goals={goals} empty={!visible.length} onSetGoals={onSetGoals} />}
+    {body}
     {workout ? <WorkoutCard {...workout} day={day} /> : null}
     {summary ? <Notice>This date uses a Cronometer daily total, so individual foods can't be added.</Notice> : null}
     <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} showEmpty={!summary} />
@@ -169,10 +170,11 @@ function TrainingCard({ routine, sessions, week }) {
   </Card>;
 }
 
-export function ProgressScreen({ summary, goals, range, onRange, training }) {
+export function ProgressScreen({ summary, goals, range, onRange, training, body }) {
   return <Screen title="Progress" subtitle={`Last ${range} days`}>
     <Segmented label="Date range" value={range} onChange={onRange}
-      options={[{ value: 7, label: '7 days' }, { value: 30, label: '30 days' }]} />
+      options={[{ value: 7, label: '7 days' }, { value: 30, label: '30 days' }, { value: 90, label: '90 days' }]} />
+    {body}
     <Card>
       <T variant="caption" weight="semibold">Average calories per day</T>
       {summary.averages.kcal.value == null
@@ -185,8 +187,8 @@ export function ProgressScreen({ summary, goals, range, onRange, training }) {
         {summary.logged ? `Logged on ${summary.logged} of ${range} days · averaged over ${summary.averages.kcal.days} complete ${summary.averages.kcal.days === 1 ? 'day' : 'days'}`
           : 'Log a few days to see your averages here.'}
       </T>
-      {range === 7 ? <Bars perDay={summary.perDay} goal={goals.kcal} /> : null}
-      {range === 7 ? <Row style={styles.legend}>
+      {range <= 30 ? <Bars perDay={summary.perDay.slice(-14)} goal={goals.kcal} /> : null}
+      {range <= 30 ? <Row style={styles.legend}>
         <View style={[styles.swatch, { backgroundColor: colors.accent }]} /><T variant="caption">Complete</T>
         <View style={[styles.swatch, { backgroundColor: colors.review }]} /><T variant="caption">Partial</T>
         {goals.kcal ? <><View style={styles.goalSwatch} /><T variant="caption">Goal</T></> : null}
@@ -201,13 +203,6 @@ export function ProgressScreen({ summary, goals, range, onRange, training }) {
       </Row>)}
     </Card>
     {training ? <TrainingCard {...training} /> : null}
-    <Card>
-      <Row>
-        <Ionicons name="scale-outline" size={22} color={colors.accent} />
-        <T weight="semibold" style={ui.grow}>Weight trends are next</T>
-      </Row>
-      <T variant="caption">Weigh-ins from Apple Health with a 7-day trend line arrive with the Health connection, followed by water.</T>
-    </Card>
   </Screen>;
 }
 

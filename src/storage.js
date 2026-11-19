@@ -37,6 +37,14 @@ const migrations = [
      payload TEXT NOT NULL
    );
    CREATE INDEX IF NOT EXISTS doses_day ON doses(day);`,
+  // 4 (v0.3.0): samples read from Apple Health, keyed by their HealthKit id so repeated reads never duplicate.
+  `CREATE TABLE IF NOT EXISTS health_samples (
+     id TEXT PRIMARY KEY NOT NULL,
+     type TEXT NOT NULL,
+     day TEXT NOT NULL,
+     payload TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS health_samples_type_day ON health_samples(type, day);`,
 ];
 
 // Workouts and doses share one shape: a JSON payload per id, newest first, removal as a marker.
@@ -127,7 +135,32 @@ async function removeFavorite(db, key) {
   await db.runAsync('DELETE FROM favorites WHERE key = ?', key);
 }
 
+// Applies one sync batch: new or changed samples are upserted, samples deleted in Health are removed.
+async function applyHealthChanges(db, { records = [], deleted = [] }) {
+  for (const record of records) {
+    await db.runAsync(`INSERT INTO health_samples (id, type, day, payload) VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET type = excluded.type, day = excluded.day, payload = excluded.payload`,
+    record.id, record.type, record.day, JSON.stringify(record));
+  }
+  for (const id of deleted) await db.runAsync('DELETE FROM health_samples WHERE id = ?', id);
+}
+
+async function readHealthSamples(db, { types, sinceDay } = {}) {
+  const where = [];
+  const args = [];
+  if (types?.length) { where.push(`type IN (${types.map(() => '?').join(',')})`); args.push(...types); }
+  if (sinceDay) { where.push('day >= ?'); args.push(sinceDay); }
+  const rows = await db.getAllAsync(`SELECT payload FROM health_samples ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY day`, ...args);
+  return rows.map(({ payload }) => JSON.parse(payload));
+}
+
+async function clearHealthSamples(db) {
+  await db.runAsync('DELETE FROM health_samples');
+}
+
 module.exports = {
+  applyHealthChanges, readHealthSamples, clearHealthSamples,
   initialize, readEntries, putEntry, hideEntry, unhideEntry, readSettings, writeSetting,
   readFavorites, putFavorite, removeFavorite, readRecords, putRecord, hideRecord, schemaVersion: migrations.length,
 };

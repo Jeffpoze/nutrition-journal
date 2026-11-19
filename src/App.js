@@ -19,6 +19,11 @@ import { DiaryScreen, ProgressScreen, TodayScreen } from './screens';
 import { ImportReview, SettingsScreen } from './SettingsScreen';
 import LogFoodSheet from './LogFoodSheet';
 import WorkoutSheet from './WorkoutSheet';
+import { connectHealth, fetchHealthChanges, fetchMedicationDoses, healthSupported } from './health';
+import { BodyCard, DoseSheet, DosesCard, HealthSettings, WeightCard } from './BodyViews';
+import { TodayDashboard } from './Dashboard';
+import { dailyTotals } from './healthData';
+import { dayTotals } from './foods';
 import { defaultRoutine, progress as workoutProgress, startSession, weekCount } from './training';
 import { shortDay } from './format';
 
@@ -80,14 +85,22 @@ function Journal() {
   const [adding, setAdding] = useState(false);
   const [workouts, setWorkouts] = useState([]);
   const [workout, setWorkout] = useState(null);
+  const [healthRecords, setHealthRecords] = useState([]);
+  const [healthErrors, setHealthErrors] = useState({});
+  const [doses, setDoses] = useState([]);
+  const [dosing, setDosing] = useState(false);
+  const settingsRef = useRef({});
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
 
   const reload = useCallback(async () => {
-    const [all, favs, prefs, sessions] = await Promise.all([storage.readEntries(db), storage.readFavorites(db),
-      storage.readSettings(db), storage.readRecords(db, 'workouts')]);
+    const [all, favs, prefs, sessions, health, doseList] = await Promise.all([storage.readEntries(db), storage.readFavorites(db),
+      storage.readSettings(db), storage.readRecords(db, 'workouts'), storage.readHealthSamples(db), storage.readRecords(db, 'doses')]);
     setEntries(all);
     setWorkouts(sessions);
+    setHealthRecords(health);
+    setDoses(doseList.sort((a, b) => (a.takenAt < b.takenAt ? 1 : -1)));
+    settingsRef.current = prefs;
     setFavorites(favs);
     setSettings(prefs);
   }, [db]);
@@ -96,13 +109,88 @@ function Journal() {
     reload().catch((error) => Alert.alert('Could not read the journal', error.message));
   }, [reload]);
 
-  // Keep "Today" correct when the app comes back after midnight.
+  // Keep "Today" correct when the app comes back after midnight, and pick up new Health data.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') setToday(localDay());
+      if (state !== 'active') return;
+      setToday(localDay());
+      if (settingsRef.current.healthConnected) syncHealth({ quiet: true });
     });
     return () => subscription.remove();
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => { if (settingsRef.current.healthConnected) syncHealth({ quiet: true }); }, 800);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Incremental, read-only sync. Each type keeps its own anchor so repeated syncs never duplicate samples.
+  const syncing = useRef(false);
+  async function syncHealth({ quiet = false, ask = false } = {}) {
+    if (syncing.current) return;
+    syncing.current = true;
+    try {
+      const anchors = settingsRef.current.healthAnchors ?? {};
+      const changes = await fetchHealthChanges(anchors);
+      const nextAnchors = { ...anchors };
+      const errors = {};
+      await db.withExclusiveTransactionAsync(async (transaction) => {
+        for (const [type, change] of Object.entries(changes)) {
+          if (change.error) { errors[type] = change.error; continue; }
+          await storage.applyHealthChanges(transaction, change);
+          nextAnchors[type] = change.anchor;
+        }
+        await storage.writeSetting(transaction, 'healthAnchors', nextAnchors);
+        await storage.writeSetting(transaction, 'healthLastSync', new Date().toISOString());
+      });
+      const healthDoses = await fetchMedicationDoses({ ask });
+      if (Array.isArray(healthDoses)) for (const dose of healthDoses) await storage.putRecord(db, 'doses', dose);
+      setHealthErrors(errors);
+      await reload();
+      if (!quiet) setToast({ message: 'Apple Health synced' });
+    } catch (error) {
+      if (!quiet) Alert.alert('Apple Health', error.message);
+    } finally {
+      syncing.current = false;
+    }
+  }
+
+  function connect() {
+    run(async () => {
+      await connectHealth();
+      await storage.writeSetting(db, 'healthConnected', true);
+      settingsRef.current = { ...settingsRef.current, healthConnected: true };
+      await syncHealth({ ask: true });
+    });
+  }
+
+  function disconnect() {
+    Alert.alert('Disconnect Apple Health?', 'Health data stays in the Health app. Copies in this app are removed. To stop access completely, turn it off in the Health app too.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Disconnect', style: 'destructive', onPress: () => run(async () => {
+        await db.withExclusiveTransactionAsync(async (transaction) => {
+          await storage.clearHealthSamples(transaction);
+          for (const dose of doses.filter((item) => item.origin === 'health')) await storage.hideRecord(transaction, 'doses', dose.id);
+          await storage.writeSetting(transaction, 'healthConnected', false);
+          await storage.writeSetting(transaction, 'healthAnchors', {});
+        });
+        await reload();
+      }) },
+    ]);
+  }
+
+  function saveDose(values) {
+    run(async () => {
+      const dose = { id: randomUUID(), day: localDay(new Date(values.takenAt)), origin: 'manual', ...values };
+      await storage.putRecord(db, 'doses', dose);
+      await reload();
+      setDosing(false);
+      setToast({ message: `Logged ${dose.medication}`, action: 'Undo', onAction: async () => {
+        await storage.hideRecord(db, 'doses', dose.id);
+        await reload();
+      } });
+    });
+  }
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -196,7 +284,10 @@ function Journal() {
     { label: 'Copy yesterday', icon: 'copy-outline', onPress: onDay(yesterday).some((entry) => entry.source !== 'summary')
       ? () => afterSheet(() => copyToToday(yesterday)) : undefined, note: onDay(yesterday).length ? undefined : 'Nothing yesterday' },
     { label: todaySession && !todaySession.finishedAt ? 'Continue workout' : 'Workout', icon: 'barbell-outline', onPress: openWorkout },
-    { label: 'Weigh-in', icon: 'scale-outline', note: 'With Apple Health' },
+    { label: 'Medication dose', icon: 'medical-outline', onPress: () => afterSheet(() => setDosing(true)) },
+    healthSupported && settings.healthConnected
+      ? { label: 'Sync Health', icon: 'heart-outline', onPress: () => afterSheet(() => syncHealth()) }
+      : { label: 'Weigh-in', icon: 'scale-outline', note: healthSupported ? 'Connect Apple Health' : 'From your iPhone soon' },
   ];
 
   function startLog(day, meal, extra = {}) {
@@ -320,7 +411,8 @@ function Journal() {
       file.create();
       await file.write(buildBackup(await storage.readEntries(db), {
         appVersion, schemaVersion: storage.schemaVersion, favorites: await storage.readFavorites(db),
-        settings: await storage.readSettings(db) }));
+        settings: await storage.readSettings(db), workouts: await storage.readRecords(db, 'workouts'),
+        doses: await storage.readRecords(db, 'doses'), health: await storage.readHealthSamples(db) }));
       // The copy stays in the app's private cache until the next backup replaces it,
       // because some share targets read the file after the share sheet closes.
       await shareAsync(file.uri, { mimeType: 'application/json', UTI: 'public.json', dialogTitle: 'Save diary backup' });
@@ -333,12 +425,15 @@ function Journal() {
       if (source === null) return;
       const backup = readBackup(source);
       const preview = restorePlan(backup, await storage.readEntries(db));
-      const extras = restoreExtras(backup, { favorites: await storage.readFavorites(db), settings: await storage.readSettings(db) });
+      const extras = restoreExtras(backup, { favorites: await storage.readFavorites(db), settings: await storage.readSettings(db),
+        workouts: await storage.readRecords(db, 'workouts'), doses: await storage.readRecords(db, 'doses') });
       const lines = [
         plural(preview.add.filter((entry) => !entry.hidden).length, 'entry') + ' to add',
         plural(preview.hide.length, 'entry') + ' removed in the backup',
         plural(preview.unchanged, 'entry') + ' already on this phone (kept as is)',
         plural(extras.favorites.length, 'favorite') + ' to add',
+        plural(extras.workouts.length, 'workout') + ' and ' + plural(extras.doses.length, 'dose') + ' to add',
+        plural(extras.health.length, 'Apple Health sample') + ' to copy',
       ];
       if (preview.conflicts.length) lines.push(plural(preview.conflicts.length, 'entry') + ' skipped: daily total and foods on the same date');
       Alert.alert('Restore backup from ' + (backup.exportedAt ?? '').slice(0, 10) + '?', lines.join('\n') +
@@ -349,7 +444,11 @@ function Journal() {
           await db.withExclusiveTransactionAsync(async (transaction) => {
             result = restorePlan(backup, await storage.readEntries(transaction));
             const more = restoreExtras(backup, { favorites: await storage.readFavorites(transaction),
-              settings: await storage.readSettings(transaction) });
+              settings: await storage.readSettings(transaction), workouts: await storage.readRecords(transaction, 'workouts'),
+              doses: await storage.readRecords(transaction, 'doses') });
+            for (const item of more.workouts) await storage.putRecord(transaction, 'workouts', item);
+            for (const item of more.doses) await storage.putRecord(transaction, 'doses', item);
+            await storage.applyHealthChanges(transaction, { records: more.health });
             for (const entry of result.add) await storage.putEntry(transaction, entry);
             for (const entry of result.hide) await storage.hideEntry(transaction, entry.id);
             for (const food of more.favorites) await storage.putFavorite(transaction, food, food.createdAt);
@@ -368,13 +467,25 @@ function Journal() {
       {tab === 'today' && <TodayScreen day={today} entries={onDay(today)} goals={goals} onOpen={setOpen}
         onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })}
         onSetGoals={() => setTab('settings')}
-        workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }} />}
+        workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }}
+        dashboard={<TodayDashboard totals={dayTotals(onDay(today))} goals={goals} empty={!onDay(today).length}
+          water={dailyTotals(healthRecords, 'water').get(today)?.value} waterGoal={settings.bodyGoals?.water}
+          onSetGoals={() => setTab('settings')} />}
+        body={<BodyCard day={today} records={healthRecords} doses={doses} connected={Boolean(settings.healthConnected)}
+          supported={healthSupported} onConnect={connect} onLogDose={() => setDosing(true)} />} />}
       {tab === 'diary' && <DiaryScreen day={diaryDay} today={today} entries={onDay(diaryDay)} goals={goals}
         weekEntries={visible.filter((entry) => week.has(entry.day))} onSelectDay={setDiaryDay} onOpen={setOpen}
         onLog={(meal, mode) => startLog(diaryDay, meal, mode ? { mode } : {})} onCopy={() => copyToToday()} />}
       {tab === 'progress' && <ProgressScreen summary={progress} goals={goals} range={range} onRange={setRange}
-        training={{ routine, sessions: workouts, week: trainingWeek }} />}
-      {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appVersion}
+        training={{ routine, sessions: workouts, week: trainingWeek }}
+        body={<>
+          <WeightCard records={healthRecords} goal={settings.bodyGoals} range={range} today={today} />
+          <DosesCard doses={doses} onLogDose={() => setDosing(true)} />
+        </>} />}
+      {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appVersion} bodyGoals={settings.bodyGoals}
+        onSaveBodyGoals={(value) => run(async () => { await storage.writeSetting(db, 'bodyGoals', value); await reload(); })}
+        health={<HealthSettings supported={healthSupported} connected={Boolean(settings.healthConnected)} lastSync={settings.healthLastSync}
+          records={healthRecords} errors={healthErrors} busy={busy} onConnect={connect} onSync={() => syncHealth()} onDisconnect={disconnect} />}
         onSaveGoals={(value) => run(async () => { await storage.writeSetting(db, 'goals', value); await reload(); })}
         onImport={chooseImport} onBackup={exportBackup} onRestore={chooseRestore} />}
       <Toast key={toast?.message} message={toast?.message} action={toast?.action}
@@ -389,6 +500,7 @@ function Journal() {
       onRemove={remove} onFavorite={toggleFavorite}
       onEdit={(entry) => afterSheet(() => setLog({ day: entry.day, meal: entry.meal, editing: entry }))}
       onAgain={(entry) => startLog(today, entry.meal, { food: { ...toFood(entry), key: foodKey(entry) } })} />
+    <DoseSheet visible={dosing} last={doses.find((dose) => dose.origin === 'manual')} onClose={() => setDosing(false)} onSave={saveDose} />
     <WorkoutSheet session={workout} history={workouts} onChange={changeWorkout} onFinish={finishWorkout}
       onDiscard={discardWorkout} onClose={() => setWorkout(null)} />
     <ImportReview visible={Boolean(review)} parsed={review?.parsed} plan={review?.plan} selected={selected} busy={busy}

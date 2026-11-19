@@ -1,11 +1,15 @@
 const { validDay, nutrients } = require('./diary');
 
-// 1: entries (v0.2.0). 2: adds favorites and settings (v0.3.0). Older formats still restore.
-const FORMAT = 2;
+// 1: entries (v0.2.0). 2: favorites and settings. 3: workouts, doses and Apple Health samples (v0.3.0).
+// Older formats still restore.
+const FORMAT = 3;
+// Sync state belongs to the phone that read Apple Health, so it never travels in a backup.
+const deviceSettings = new Set(['healthAnchors', 'healthConnected', 'healthLastSync']);
 const sources = new Set(['manual', 'cronometer', 'summary']);
 const text = (value) => value === undefined || typeof value === 'string';
 
-function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString(), favorites = [], settings = {} }) {
+function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString(), favorites = [], settings = {},
+  workouts = [], doses = [], health = [] }) {
   return JSON.stringify({
     app: 'nutrition-journal',
     format: FORMAT,
@@ -15,7 +19,10 @@ function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date
     // Removed entries are kept as markers so a restore can't bring them back.
     entries: entries.map((entry) => ({ ...entry, hidden: Boolean(entry.hidden) })),
     favorites,
-    settings,
+    settings: Object.fromEntries(Object.entries(settings).filter(([key]) => !deviceSettings.has(key))),
+    workouts,
+    doses,
+    health,
   }, null, 1);
 }
 
@@ -48,7 +55,13 @@ function readBackup(source) {
     throw new Error('This backup has unreadable favorites. Nothing was restored.');
   }
   const settings = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings) ? data.settings : {};
-  return { ...data, favorites, settings };
+  const list = (name) => (Array.isArray(data[name]) ? data[name] : []);
+  for (const name of ['workouts', 'doses', 'health']) {
+    if (list(name).some((item) => !item || typeof item.id !== 'string' || typeof item.day !== 'string')) {
+      throw new Error(`This backup has unreadable ${name}. Nothing was restored.`);
+    }
+  }
+  return { ...data, favorites, settings, workouts: list('workouts'), doses: list('doses'), health: list('health') };
 }
 
 // Restore merges into the diary and never deletes anything local:
@@ -92,10 +105,17 @@ function restorePlan(backup, existing) {
 }
 
 // Favorites missing here are added. Settings fill in only what this phone hasn't set.
-function restoreExtras(backup, { favorites, settings }) {
+function restoreExtras(backup, { favorites, settings, workouts = [], doses = [] }) {
   const known = new Set(favorites.map((food) => food.key));
+  const ids = (items) => new Set(items.map((item) => item.id));
+  const workoutIds = ids(workouts);
+  const doseIds = ids(doses);
   return {
     favorites: backup.favorites.filter((food) => !known.has(food.key)),
+    // Workouts and doses already here keep this phone's version. Health samples are copies of Apple Health, so they are refreshed.
+    workouts: backup.workouts.filter((item) => !workoutIds.has(item.id)),
+    doses: backup.doses.filter((item) => !doseIds.has(item.id)),
+    health: backup.health,
     settings: Object.fromEntries(Object.entries(backup.settings).filter(([key]) => !(key in settings))),
   };
 }
