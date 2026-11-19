@@ -23,3 +23,13 @@ test('the food scale streams tenths of a gram with a steady flag, and logged amo
   // The same 169 g with the display switched to another unit: still grams, only the unit flag changes.
   assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020508f9069a3e1f02580201f1')), { grams: 169, steady: true, unit: 8 });
 });
+
+test("the app shows what the scale's own display reads in ml, milk ml and fl oz", () => {
+  // Readings taken off the scale's display for the same items.
+  assert.equal(kitchen.displayValue(220, 0x02).text, '219 ml');
+  assert.equal(kitchen.displayValue(220, 0x04).text, '212 milk ml');
+  assert.equal(kitchen.displayValue(220, 0x08).text, '7.7 fl oz');
+  assert.equal(kitchen.displayValue(96.5, 0x08).text, '3.4 fl oz');
+  assert.equal(kitchen.displayValue(220, 0x01), null, 'grams need no second number');
+  assert.equal(kitchen.displayValue(220, 0x10), null, 'lb oz is not decoded yet');
+});
