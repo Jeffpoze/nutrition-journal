@@ -67,6 +67,14 @@
         {
           "color": "#C6F78C"
         }
+      ],
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "Allow NutriJournal to read your Arboleaf scales over Bluetooth."
+        }
       ]
     ],
     "extra": {

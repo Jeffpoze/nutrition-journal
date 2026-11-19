@@ -38,6 +38,7 @@ import { ExerciseHistorySheet, RoutineEditor, WalkSheet } from './TrainingViews'
 import { DayNote, NextUp, WaterQuick } from './TodayViews';
 import { EatingWindow, MacroFillSheet, MealActionsSheet, WeekSummaryCard } from './DiaryViews';
 import { weekSummary } from './summary';
+import { ScaleLab } from './ScaleLab';
 import { shortDay } from './format';
 
 const appVersion = require('../app.json').expo.version;
@@ -114,6 +115,7 @@ function Journal() {
   const [scheduling, setScheduling] = useState(false);
   const [mealTarget, setMealTarget] = useState(null);
   const [filling, setFilling] = useState(false);
+  const [scaleLab, setScaleLab] = useState(false);
   const [building, setBuilding] = useState(null);
   const settingsRef = useRef({});
   const [syncStatus, setSyncStatus] = useState({ configured: Boolean(syncUrl), paired: false, last: null, pending: 0 });
@@ -853,6 +855,7 @@ function Journal() {
           records={healthRecords} errors={healthErrors} busy={busy} onConnect={connect} onSync={() => syncHealth()} onDisconnect={disconnect} />}
         onSaveGoals={(value) => run(async () => { await storage.writeSetting(db, 'goals', value); await reload(); })}
         imported={visible.filter((entry) => entry.source === 'cronometer' || entry.source === 'summary').length}
+        onScaleLab={() => setScaleLab(true)}
         reminders={<RemindersCard choices={reminderChoices} routine={routine} doseSchedule={doseSchedule} onChange={setReminder} />}
         onImport={chooseImport} onBackup={exportBackup} onRestore={chooseRestore} />}
       {syncSlow ? <View style={styles.syncPill} pointerEvents="none" accessibilityLiveRegion="polite">
@@ -877,6 +880,7 @@ function Journal() {
     <DoseSheet visible={dosing} last={doses.find((dose) => dose.origin === 'manual')} onClose={() => setDosing(false)} onSave={saveDose} />
     <MealActionsSheet target={mealTarget} today={today} onClose={() => setMealTarget(null)}
       onSave={(group) => { setMealTarget(null); afterSheet(() => setBuilding(group)); }} onCopy={copyMeal} onMove={moveMeal} onRemove={removeMeal} />
+    <ScaleLab visible={scaleLab} onClose={() => setScaleLab(false)} />
     <MacroFillSheet visible={filling} groups={macroGaps} onClose={() => setFilling(false)} onApply={applyMacros} />
     <DoseScheduleSheet visible={scheduling} schedule={doseSchedule} last={doses[0]} onClose={() => setScheduling(false)}
       onSave={saveDoseSchedule} onRemove={removeDoseSchedule} />

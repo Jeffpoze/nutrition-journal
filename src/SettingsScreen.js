@@ -78,7 +78,7 @@ export function RemindersCard({ choices, routine, doseSchedule, onChange }) {
   </Card>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, reminders, imported = 0 }) {
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, reminders, imported = 0, onScaleLab }) {
   const [draft, setDraft] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -135,6 +135,10 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
     <T variant="caption" weight="semibold" style={styles.section}>CONNECTIONS</T>
     {sync}
     {health}
+    {onScaleLab ? <Card padded={false}>
+      <SettingRow icon="bluetooth-outline" title="Arboleaf scales (experimental)"
+        body="Scale lab: records what your food and body scales send over Bluetooth, so live readings can be added." onPress={onScaleLab} />
+    </Card> : null}
     <View style={styles.about}>
       <Image source={require('../assets/wordmark.png')} style={styles.wordmark} resizeMode="contain"
         accessibilityLabel="NutriJournal" />

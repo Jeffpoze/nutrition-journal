@@ -1,0 +1,143 @@
+// Scale lab (experimental): finds nearby Bluetooth scales and records exactly what they send, so the
+// Arboleaf protocols can be decoded. Nothing is sent to the scale except the standard requests to listen.
+// The capture is saved to Documents/scale-lab.json on this phone and stays here.
+import React, { useEffect, useRef, useState } from 'react';
+import { PermissionsAndroid, Platform, StyleSheet, View } from 'react-native';
+import { BleManager } from 'react-native-ble-plx';
+import { File, Paths } from 'expo-file-system';
+import { colors, radius, space } from './theme';
+import { Button, Notice, Row, T, styles as ui } from './ui';
+import { Sheet } from './components';
+
+const hex = (base64) => {
+  if (!base64) return null;
+  const bytes = atob(base64);
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) out += bytes.charCodeAt(i).toString(16).padStart(2, '0');
+  return out;
+};
+
+// Scales usually advertise a name or a vendor service. Anything with data counts so nothing is missed.
+const likelyScale = (device) => /arbo|scale|qn|yolanda|chipsea|fit|kitchen|food|lefu|icomon/i.test(device.name ?? device.localName ?? '')
+  || Boolean(device.manufacturerData) || Boolean(device.serviceData);
+
+let manager = null;
+const ble = () => (manager ??= new BleManager());
+
+async function permit() {
+  if (Platform.OS !== 'android') return true;
+  const result = await PermissionsAndroid.requestMultiple([
+    PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN, PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT]);
+  return Object.values(result).every((value) => value === PermissionsAndroid.RESULTS.GRANTED);
+}
+
+export function ScaleLab({ visible, onClose }) {
+  const [devices, setDevices] = useState({});
+  const [state, setState] = useState('idle');
+  const [listening, setListening] = useState(null);
+  const [error, setError] = useState('');
+  const log = useRef([]);
+  const [count, setCount] = useState(0);
+  const started = useRef(0);
+
+  const record = (event) => {
+    log.current.push({ t: Date.now() - started.current, ...event });
+    if (log.current.length % 5 === 0) save();
+    setCount(log.current.length);
+  };
+  const save = () => {
+    try {
+      const file = new File(Paths.document, 'scale-lab.json');
+      file.write(JSON.stringify({ platform: Platform.OS, started: new Date(started.current).toISOString(), events: log.current }));
+    } catch {
+      // Saving is best effort; the capture stays in memory.
+    }
+  };
+
+  useEffect(() => () => { ble().stopDeviceScan(); save(); }, []);
+  useEffect(() => { if (!visible) { ble().stopDeviceScan(); setState('idle'); save(); } }, [visible]);
+
+  async function scan() {
+    setError('');
+    if (!(await permit())) return setError('Bluetooth permission is off. Allow it in the phone settings.');
+    started.current = started.current || Date.now();
+    setState('scanning');
+    const seen = new Map();
+    ble().startDeviceScan(null, { allowDuplicates: true }, (problem, device) => {
+      if (problem) { setError(problem.message); setState('idle'); return; }
+      if (!device || !likelyScale(device)) return;
+      const ad = { manufacturer: hex(device.manufacturerData),
+        service: device.serviceData ? Object.fromEntries(Object.entries(device.serviceData).map(([key, value]) => [key, hex(value)])) : null,
+        uuids: device.serviceUUIDs ?? null };
+      const key = JSON.stringify(ad);
+      // Record each new advertisement once; a scale changes its advertisement as the weight settles.
+      if (seen.get(device.id) !== key) {
+        seen.set(device.id, key);
+        record({ kind: 'ad', id: device.id, name: device.name ?? device.localName ?? null, rssi: device.rssi, ...ad });
+      }
+      setDevices((current) => ({ ...current, [device.id]: { id: device.id, name: device.name ?? device.localName ?? 'Unnamed', rssi: device.rssi, ad } }));
+    });
+  }
+
+  async function listen(id) {
+    ble().stopDeviceScan();
+    setState('connecting');
+    try {
+      const device = await ble().connectToDevice(id, { timeout: 10_000 });
+      await device.discoverAllServicesAndCharacteristics();
+      const services = await device.services();
+      for (const service of services) {
+        for (const characteristic of await service.characteristics()) {
+          record({ kind: 'char', id, service: service.uuid, uuid: characteristic.uuid, notify: characteristic.isNotifiable,
+            indicate: characteristic.isIndicatable, read: characteristic.isReadable, write: characteristic.isWritableWithResponse || characteristic.isWritableWithoutResponse });
+          if (characteristic.isReadable) {
+            try { record({ kind: 'read', uuid: characteristic.uuid, value: hex((await characteristic.read()).value) }); } catch { /* not readable now */ }
+          }
+          if (characteristic.isNotifiable || characteristic.isIndicatable) {
+            characteristic.monitor((problem, value) => {
+              if (problem) return record({ kind: 'error', uuid: characteristic.uuid, message: problem.message });
+              record({ kind: 'notify', uuid: characteristic.uuid, value: hex(value?.value) });
+            });
+          }
+        }
+      }
+      device.onDisconnected(() => { record({ kind: 'disconnected', id }); setListening(null); setState('idle'); save(); });
+      setListening(id);
+      setState('listening');
+    } catch (problem) {
+      record({ kind: 'error', id, message: problem.message });
+      setError(problem.message + '. Close the Arboleaf app (swipe it away) and try again: a scale talks to one app at a time.');
+      setState('idle');
+    }
+  }
+
+  const list = Object.values(devices).sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999)).slice(0, 12);
+  return <Sheet visible={visible} onClose={onClose} title="Scale lab" subtitle={`Experimental · ${count} readings captured`}
+    footer={<Button kind="primary" onPress={() => { save(); onClose(); }}>Save and close</Button>}>
+    <Notice icon="flask-outline" tone={colors.secondary}>
+      Swipe away the Arboleaf app first. Tap Scan, then wake the scale: step on it, or put something on the food scale. If a scale shows up, tap Listen and weigh again.
+    </Notice>
+    <Row>
+      <View style={ui.grow}><Button icon="bluetooth-outline" onPress={scan} disabled={state === 'scanning' || state === 'connecting'}>
+        {state === 'scanning' ? 'Scanning…' : 'Scan'}</Button></View>
+      {state === 'scanning' ? <Button kind="ghost" onPress={() => { ble().stopDeviceScan(); setState('idle'); save(); }}>Stop</Button> : null}
+    </Row>
+    {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
+    {state === 'listening' ? <Notice icon="radio-outline" tone={colors.accent}>Listening. Weigh something now, then again with a different weight.</Notice> : null}
+    {list.map((device) => <View key={device.id} style={styles.device}>
+      <Row>
+        <View style={ui.grow}>
+          <T weight="semibold">{device.name}</T>
+          <T variant="caption">{`Signal ${device.rssi ?? '?'} · ${device.ad.manufacturer ? device.ad.manufacturer.slice(0, 24) + '…' : 'no vendor data'}`}</T>
+        </View>
+        <Button compact onPress={() => listen(device.id)} disabled={state === 'connecting' || listening === device.id}>
+          {listening === device.id ? 'Listening' : 'Listen'}</Button>
+      </Row>
+    </View>)}
+    {state === 'scanning' && !list.length ? <T variant="caption">Looking… wake a scale now.</T> : null}
+  </Sheet>;
+}
+
+const styles = StyleSheet.create({
+  device: { padding: space.sm + 4, borderRadius: radius.control, backgroundColor: colors.elevated },
+});
