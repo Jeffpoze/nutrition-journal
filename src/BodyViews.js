@@ -4,9 +4,9 @@ import { Platform, StyleSheet, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, space } from './theme';
-import { Button, Card, Chip, Field, Notice, Press, Row, Segmented, T, styles as ui } from './ui';
+import { Button, Card, Chip, Field, Notice, Press, Row, T, styles as ui } from './ui';
 import { Sheet } from './components';
-import { NutrientIcon, WeightChart } from './charts';
+import { WeightChart } from './charts';
 import { dailyTotals, latest, scaleSources, sleepByNight, weightGoal, weightSeries } from './healthData';
 import { number, shortDay } from './format';
 
@@ -181,6 +181,9 @@ export function DoseSheet({ visible, last, onClose, onSave }) {
 
 // Settings: connection state, last sync, and what each type brought in, with its sources.
 export function HealthSettings({ supported, connected, lastSync, records, errors, busy, onConnect, onSync, onDisconnect, copied }) {
+  // On the Pixel, the newest synced sample shows how fresh the iPhone's Apple Health data is.
+  const freshest = supported ? null : records.reduce((max, record) => (record.end ?? record.start ?? '') > max ? (record.end ?? record.start) : max, '');
+  const stale = freshest && Date.now() - new Date(freshest).getTime() > 2 * 86_400_000;
   if (!supported) return <Card>
     <Row>
       <Ionicons name="heart-outline" size={22} color={copied ? colors.accent : colors.secondary} />
@@ -190,6 +193,9 @@ export function HealthSettings({ supported, connected, lastSync, records, errors
           : 'Nothing from your iPhone yet'}</T>
       </View>
     </Row>
+    {freshest ? <Notice tone={stale ? colors.review : colors.accent}>
+      {`Newest reading from your iPhone: ${when(freshest)} (${relative(freshest)}).`}{stale ? ' Open Nutrition Journal on your iPhone to bring in newer Apple Health data.' : ''}
+    </Notice> : null}
     <T variant="caption">With sync on, new Apple Health data from your iPhone arrives here automatically. Without sync, save a backup on the iPhone and restore it here.</T>
   </Card>;
   const summary = [

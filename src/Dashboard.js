@@ -12,7 +12,7 @@ function remainingText(value, goal, unit) {
   if (!goal) return 'No goal set';
   const left = goal - (value ?? 0);
   if (Math.abs(left) < 0.5) return 'Goal reached';
-  const amount = (value) => [number(value), unit].filter(Boolean).join(' ');
+  const amount = (count) => [number(count), unit].filter(Boolean).join(' ');
   return left > 0 ? `${amount(left)} left` : `${amount(-left)} over`;
 }
 

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, StatusBar, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { getDocumentAsync } from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import { isAvailableAsync, shareAsync } from 'expo-sharing';
 import { randomUUID } from 'expo-crypto';
+import Constants from 'expo-constants';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts, Inter_400Regular, Inter_600SemiBold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
 import { importPlan, localDay, overlaps, parseCronometer } from './diary';
@@ -33,6 +34,8 @@ import { defaultRoutine, progress as workoutProgress, startSession, weekCount } 
 import { shortDay } from './format';
 
 const appVersion = require('../app.json').expo.version;
+// The build number is stamped by app.config.js at build time.
+const appBuild = Constants.expoConfig?.extra?.build;
 const plural = (count, word) => count + ' ' + (count === 1 ? word : /[^aeiou]y$/.test(word) ? word.slice(0, -1) + 'ies' : word + 's');
 const tabs = [
   { key: 'today', label: 'Today', icon: 'today' },
@@ -102,6 +105,8 @@ function Journal() {
   const [joining, setJoining] = useState(false);
   const syncTimer = useRef(null);
   const syncRunning = useRef(false);
+  // Shown only when a sync takes a while (the first one after pairing), so routine syncs don't flicker.
+  const [syncSlow, setSyncSlow] = useState(false);
   const reloadRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -142,6 +147,7 @@ function Journal() {
   async function runSyncNow({ loud = false } = {}) {
     if (syncRunning.current) return;
     syncRunning.current = true;
+    const slow = setTimeout(() => setSyncSlow(true), loud ? 0 : 1200);
     try {
       const result = await syncNow(db);
       if (result?.pulled) await reloadRef.current({ fromSync: true });
@@ -149,6 +155,8 @@ function Journal() {
     } catch (error) {
       if (loud) Alert.alert('Sync', error.message);
     } finally {
+      clearTimeout(slow);
+      setSyncSlow(false);
       syncRunning.current = false;
       refreshSync().catch(() => {});
     }
@@ -601,15 +609,19 @@ function Journal() {
           <WeightCard records={healthRecords} goal={settings.bodyGoals} range={range} today={today} />
           <DosesCard doses={doses} onLogDose={() => setDosing(true)} />
         </>} />}
-      {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appVersion} bodyGoals={settings.bodyGoals}
+      {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appBuild ? `${appVersion} (build ${appBuild})` : appVersion} bodyGoals={settings.bodyGoals}
         onSaveBodyGoals={(value) => run(async () => { await storage.writeSetting(db, 'bodyGoals', value); await reload(); })}
-        sync={<SyncCard status={syncStatus} busy={busy} onStart={startSync} onJoin={() => setJoining(true)}
+        sync={<SyncCard status={syncStatus} busy={busy} syncing={syncSlow} onStart={startSync} onJoin={() => setJoining(true)}
           onSyncNow={() => runSyncNow({ loud: true })} onShowCode={() => run(async () => setPairCode((await loadPairing())?.code ?? null))}
           onLeave={leaveSync} onErase={eraseSync} />}
         health={<HealthSettings supported={healthSupported} copied={settings.healthCopiedFrom} connected={Boolean(settings.healthConnected)} lastSync={settings.healthLastSync}
           records={healthRecords} errors={healthErrors} busy={busy} onConnect={connect} onSync={() => syncHealth()} onDisconnect={disconnect} />}
         onSaveGoals={(value) => run(async () => { await storage.writeSetting(db, 'goals', value); await reload(); })}
         onImport={chooseImport} onBackup={exportBackup} onRestore={chooseRestore} />}
+      {syncSlow ? <View style={styles.syncPill} pointerEvents="none" accessibilityLiveRegion="polite">
+        <ActivityIndicator size="small" color={colors.accent} />
+        <T variant="caption" color={colors.text}>Syncing with your other phone…</T>
+      </View> : null}
       <Toast key={toast?.message} message={toast?.message} action={toast?.action}
         onAction={() => { const action = toast.onAction; setToast(null); run(action); }} onHide={() => setToast(null)} />
     </View>
@@ -666,4 +678,7 @@ const styles = StyleSheet.create({
   action: { width: '33.33%', alignItems: 'center', gap: 6, paddingVertical: space.sm, minHeight: 104 },
   actionIcon: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
   center: { textAlign: 'center' },
+  syncPill: { position: 'absolute', top: space.sm, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: space.sm,
+    paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: 999, backgroundColor: colors.elevated,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
 });

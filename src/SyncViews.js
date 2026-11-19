@@ -30,7 +30,7 @@ function QRCode({ value, size = 220 }) {
 
 const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
-export function SyncCard({ status, busy, onStart, onJoin, onSyncNow, onShowCode, onLeave, onErase }) {
+export function SyncCard({ status, busy, syncing, onStart, onJoin, onSyncNow, onShowCode, onLeave, onErase }) {
   if (!status.configured) return <Card><T variant="caption">Sync isn't configured in this build.</T></Card>;
   if (!status.paired) return <Card>
     <Row>
@@ -53,10 +53,10 @@ export function SyncCard({ status, busy, onStart, onJoin, onSyncNow, onShowCode,
       <Ionicons name="sync" size={22} color={last?.error ? colors.review : colors.accent} />
       <View style={ui.grow}>
         <T weight="semibold">Sync between phones · on</T>
-        <T variant="caption">{last?.ok ? `Last synced ${when(last.ok)}` : 'Not synced yet'}
+        <T variant="caption">{syncing ? 'Syncing now…' : last?.ok ? `Last synced ${when(last.ok)}` : 'Not synced yet'}
           {status.pending ? ` · ${status.pending} ${status.pending === 1 ? 'change' : 'changes'} waiting` : ''}</T>
       </View>
-      <Button compact icon="refresh" onPress={onSyncNow} disabled={busy}>Sync</Button>
+      <Button compact icon="refresh" onPress={onSyncNow} disabled={busy || syncing}>{syncing ? 'Syncing' : 'Sync'}</Button>
     </Row>
     {last?.error ? <Notice>{last.error}</Notice> : null}
     <T variant="caption">Syncs when you open the app, after you save something, and every minute while it's open.</T>

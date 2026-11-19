@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Runs scripts/reinstall-iphone.sh every day at 3:30 AM (or when the Mac next wakes). It only rebuilds when
+     the iPhone app's signature has under 2 days left. Install: copy to ~/Library/LaunchAgents and
+     `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.jeffpoze.nutritionjournal.reinstall.plist`. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.jeffpoze.nutritionjournal.reinstall</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>-lc</string><string>"$HOME/Developer/nutrition-journal/scripts/reinstall-iphone.sh"</string></array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>30</integer></dict>
+  <key>StandardOutPath</key><string>/tmp/nutrition-journal-reinstall.log</string>
+  <key>StandardErrorPath</key><string>/tmp/nutrition-journal-reinstall.log</string>
+</dict>
+</plist>

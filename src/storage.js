@@ -73,9 +73,9 @@ async function touch(db, kind, id) {
 const recordKind = { workouts: 'workout', doses: 'dose', meals: 'meal' };
 
 // Workouts and doses share one shape: a JSON payload per id, newest first, removal as a marker.
-const records = new Set(['workouts', 'doses', 'meals']);
+const recordTypes = new Set(['workouts', 'doses', 'meals']);
 function table(name) {
-  if (!records.has(name)) throw new Error('Unknown record type: ' + name);
+  if (!recordTypes.has(name)) throw new Error('Unknown record type: ' + name);
   return name;
 }
 

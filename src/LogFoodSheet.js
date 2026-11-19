@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, radius, space } from './theme';
@@ -232,8 +231,8 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
           amount: form.amount.trim(), time: editing?.time ?? '', source: 'manual' };
         delete entry.hidden;
       }
-      const saved = await onSave(entry, { editing: Boolean(editing) });
-      if (saved) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      const stored = await onSave(entry, { editing: Boolean(editing) });
+      if (stored) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     });
   }
 
