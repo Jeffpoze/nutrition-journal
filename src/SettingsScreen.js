@@ -1,0 +1,130 @@
+import React, { useEffect, useState } from 'react';
+import { Image, StyleSheet, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { colors, space } from './theme';
+import { Button, Card, Chip, Field, Notice, Press, Row, T, styles as ui } from './ui';
+import { Screen } from './screens';
+import { Sheet } from './components';
+import { readGoals } from './foods';
+import { labels, units } from './format';
+
+function SettingRow({ icon, title, body, onPress, disabled }) {
+  return <Press onPress={onPress} disabled={disabled} label={title} hint={body} style={styles.settingRow}>
+    <Ionicons name={icon} size={22} color={colors.accent} />
+    <View style={ui.grow}>
+      <T weight="semibold">{title}</T>
+      {body ? <T variant="caption">{body}</T> : null}
+    </View>
+    <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+  </Press>;
+}
+
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version }) {
+  const [draft, setDraft] = useState({});
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    setDraft(Object.fromEntries(Object.keys(labels).map((key) => [key, goals[key] == null ? '' : String(goals[key])])));
+  }, [goals]);
+  function save() {
+    try {
+      onSaveGoals(readGoals(draft));
+      setError('');
+      setSaved(true);
+      setDirty(false);
+    } catch (problem) {
+      setError(problem.message);
+    }
+  }
+  return <Screen title="Settings">
+    <Card>
+      <T weight="semibold">Daily goals</T>
+      <T variant="caption">Leave a goal blank to track without one. Goals stay on this phone and in your backups.</T>
+      <View style={styles.grid}>
+        {['kcal', 'protein', 'fiber', 'carbs', 'fat'].map((key) => <View key={key} style={styles.cell}>
+          <Field label={`${labels[key]} (${units[key]})`} value={draft[key] ?? ''} keyboardType="decimal-pad" placeholder="No goal"
+            onChangeText={(value) => { setDraft((previous) => ({ ...previous, [key]: value })); setSaved(false); setDirty(true); }} />
+        </View>)}
+      </View>
+      {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
+      <Button kind={dirty ? 'primary' : 'secondary'} icon={saved && !dirty ? 'checkmark' : undefined} onPress={save} disabled={!dirty}>
+        {saved && !dirty ? 'Goals saved' : 'Save goals'}
+      </Button>
+    </Card>
+    <T variant="caption" weight="semibold" style={styles.section}>YOUR DATA</T>
+    <Card padded={false}>
+      <SettingRow icon="cloud-download-outline" title="Import from Cronometer"
+        body="Servings or Daily Nutrition CSV. Review overlaps before anything is saved." onPress={onImport} disabled={busy} />
+      <View style={styles.divider} />
+      <SettingRow icon="save-outline" title="Save backup"
+        body="Phone backups don't include this diary. Save the file to Files or Drive." onPress={onBackup} disabled={busy} />
+      <View style={styles.divider} />
+      <SettingRow icon="refresh-outline" title="Restore backup"
+        body="Merges a backup into this diary. Nothing here is deleted except entries removed in the backup." onPress={onRestore} disabled={busy} />
+    </Card>
+    <T variant="caption" weight="semibold" style={styles.section}>CONNECTIONS</T>
+    <Card padded={false}>
+      <SettingRow icon="heart-outline" title="Apple Health and phone sync" body="Planned. Read-only weight import comes first." disabled />
+    </Card>
+    <View style={styles.about}>
+      <Image source={require('../assets/wordmark.png')} style={styles.wordmark} resizeMode="contain"
+        accessibilityLabel="NutriJournal" />
+      <T variant="caption" style={ui.center}>Version {version} · Your diary is stored on this phone. Barcode lookups send only the barcode to Open Food Facts.</T>
+    </View>
+  </Screen>;
+}
+
+export function ImportReview({ visible, parsed, plan, selected, onToggle, onCancel, onConfirm, busy }) {
+  if (!plan) return null;
+  const days = parsed.items.map((item) => item.day).sort();
+  const range = days.length ? (days[0] === days[days.length - 1] ? days[0] : `${days[0]} to ${days[days.length - 1]}`) : 'no valid dates';
+  const stats = [['New', plan.additions.length], ['Updates', plan.updates.length], ['Already in', plan.unchanged],
+    ['Review', plan.review.length], ['Invalid', parsed.skipped]];
+  const chosen = plan.review.filter(({ item, canAdd }) => canAdd && selected[item.id]).length;
+  const total = plan.additions.length + plan.updates.length + chosen;
+  return <Sheet visible={visible} onClose={onCancel} title="Review import"
+    subtitle={`${parsed.summary ? 'Daily Nutrition' : 'Servings'} export · ${range}`}
+    footer={<Row>
+      <Button onPress={onCancel}>Cancel</Button>
+      <View style={ui.grow}><Button kind="primary" icon="checkmark" onPress={onConfirm} disabled={busy || !total}>
+        {total ? `Save ${total} ${total === 1 ? 'entry' : 'entries'}` : 'Nothing to save'}
+      </Button></View>
+    </Row>}>
+    <View style={styles.stats}>
+      {stats.map(([label, value]) => <View key={label} style={styles.stat}>
+        <T variant="title" style={styles.tabular} color={label === 'Review' && value ? colors.review : colors.text}>{value}</T>
+        <T variant="caption">{label}</T>
+      </View>)}
+    </View>
+    {parsed.summary ? <Notice icon="information-circle-outline" tone={colors.secondary}>
+      A daily total covers a whole date, so it is never added on dates that already have foods.</Notice> : null}
+    {plan.additions.some((item) => item.kcal == null)
+      ? <Notice>Some servings have no calorie data in this export. They will count as missing, not zero.</Notice> : null}
+    {plan.review.length ? <T weight="semibold">Possible duplicates</T> : null}
+    {plan.review.map(({ item, reason, canAdd }) => <Card key={item.id} style={styles.review}>
+      <T weight="semibold">{item.name}</T>
+      <T variant="caption">{[item.day, item.meal, item.time, item.amount].filter(Boolean).join(' · ')}</T>
+      <Notice>{reason}</Notice>
+      {canAdd ? <Row>
+        <Chip selected={!selected[item.id]} onPress={() => selected[item.id] && onToggle(item.id)}>Skip</Chip>
+        <Chip selected={Boolean(selected[item.id])} onPress={() => !selected[item.id] && onToggle(item.id)}>Keep both</Chip>
+      </Row> : <T variant="caption">Skipped to avoid counting this date twice.</T>}
+    </Card>)}
+  </Sheet>;
+}
+
+const styles = StyleSheet.create({
+  tabular: { fontVariant: ['tabular-nums'] },
+  section: { marginTop: space.sm, marginBottom: -space.sm, marginLeft: space.xs, letterSpacing: 0.6 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm + 4 },
+  cell: { flexBasis: '46%', flexGrow: 1 },
+  settingRow: { minHeight: 64, paddingHorizontal: space.md, paddingVertical: space.sm + 4, flexDirection: 'row',
+    alignItems: 'center', gap: space.md },
+  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 54 },
+  about: { alignItems: 'center', gap: space.sm, paddingVertical: space.md },
+  wordmark: { width: 200, height: 67, opacity: 0.9 },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  stat: { flexGrow: 1, minWidth: 64, padding: space.sm + 4, borderRadius: 14, backgroundColor: colors.elevated },
+  review: { backgroundColor: colors.elevated, gap: space.sm },
+});

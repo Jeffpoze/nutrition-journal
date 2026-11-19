@@ -29,6 +29,18 @@ Defined as `colors` in `src/App.js`. Use these tokens rather than new hex values
 - Short transitions for opening the log sheet, expanding meals and changing ranges. Light haptic on a successful scan or save. Respect reduced motion.
 - Tap targets at least 48 × 48. Respect system text size. Verify contrast on both phones. Label every control for screen readers.
 
+## Principles from the design references
+
+Drawn from Make Interfaces Feel Better, Hallmark, UI UX Pro Max and Mobile App UI Design.
+
+- **Type scale:** at most four sizes (44 hero numbers, 24 titles, 16 body, 13 captions) and three weights (400, 600, 800). Values outweigh labels: "142 g" is larger than "Protein".
+- **Surfaces:** cards are lighter than the canvas; elevation is lightness, not shadow or glow. Nested corners are concentric (outer radius = inner radius + padding).
+- **Touch:** primary actions sit in the thumb zone above the tab bar. Pressables scale to 0.96 on press. Targets are at least 48 × 48.
+- **Selection over typing:** meal chips, serving chips (½, 1, 1½, 2) and recent foods before any text field. Search is never blank: it opens on recents and favorites.
+- **States:** every list has an empty state that names what is empty and offers one action. Removal runs at once with Undo instead of a confirm dialog.
+- **Peak and end:** saving a food and reaching a protein or fiber goal get a short check and a light haptic. No confetti, no glow.
+- **Motion restraint:** no animation on high-frequency taps beyond the press scale. Reduced motion turns it off.
+
 ## Branding
 
 - Launcher icon: the notebook-and-leaf mark (`assets/icon.png`, Android adaptive foreground in `assets/adaptive-icon.png`).

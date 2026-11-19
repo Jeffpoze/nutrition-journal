@@ -1,10 +1,11 @@
 const { validDay, nutrients } = require('./diary');
 
-const FORMAT = 1;
+// 1: entries (v0.2.0). 2: adds favorites and settings (v0.3.0). Older formats still restore.
+const FORMAT = 2;
 const sources = new Set(['manual', 'cronometer', 'summary']);
 const text = (value) => value === undefined || typeof value === 'string';
 
-function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString() }) {
+function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString(), favorites = [], settings = {} }) {
   return JSON.stringify({
     app: 'nutrition-journal',
     format: FORMAT,
@@ -13,6 +14,8 @@ function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date
     exportedAt,
     // Removed entries are kept as markers so a restore can't bring them back.
     entries: entries.map((entry) => ({ ...entry, hidden: Boolean(entry.hidden) })),
+    favorites,
+    settings,
   }, null, 1);
 }
 
@@ -40,7 +43,12 @@ function readBackup(source) {
   if (data.format > FORMAT) throw new Error('This backup was made by a newer version. Update the app first.');
   const invalid = data.entries.filter((entry) => !validEntry(entry)).length;
   if (invalid) throw new Error(`This backup has ${invalid} unreadable entries. Nothing was restored.`);
-  return data;
+  const favorites = Array.isArray(data.favorites) ? data.favorites : [];
+  if (favorites.some((food) => !food || typeof food.key !== 'string' || typeof food.name !== 'string' || !food.name.trim())) {
+    throw new Error('This backup has unreadable favorites. Nothing was restored.');
+  }
+  const settings = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings) ? data.settings : {};
+  return { ...data, favorites, settings };
 }
 
 // Restore merges into the diary and never deletes anything local:
@@ -83,4 +91,13 @@ function restorePlan(backup, existing) {
   return { add, hide, unchanged, conflicts };
 }
 
-module.exports = { buildBackup, readBackup, restorePlan, validEntry };
+// Favorites missing here are added. Settings fill in only what this phone hasn't set.
+function restoreExtras(backup, { favorites, settings }) {
+  const known = new Set(favorites.map((food) => food.key));
+  return {
+    favorites: backup.favorites.filter((food) => !known.has(food.key)),
+    settings: Object.fromEntries(Object.entries(backup.settings).filter(([key]) => !(key in settings))),
+  };
+}
+
+module.exports = { buildBackup, readBackup, restorePlan, restoreExtras, validEntry };

@@ -11,6 +11,17 @@ const migrations = [
      payload TEXT NOT NULL
    );
    CREATE INDEX IF NOT EXISTS entries_day ON entries(day);`,
+  // 2 (v0.3.0): editable settings such as goals, and favorite foods. A favorite
+  // stores a snapshot of the food; logging it creates a separate diary entry.
+  `CREATE TABLE IF NOT EXISTS settings (
+     key TEXT PRIMARY KEY NOT NULL,
+     value TEXT NOT NULL
+   );
+   CREATE TABLE IF NOT EXISTS favorites (
+     key TEXT PRIMARY KEY NOT NULL,
+     payload TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );`,
 ];
 
 async function initialize(db) {
@@ -49,4 +60,37 @@ async function hideEntry(db, id) {
   await db.runAsync('UPDATE entries SET hidden = 1 WHERE id = ?', id);
 }
 
-module.exports = { initialize, readEntries, putEntry, hideEntry, schemaVersion: migrations.length };
+// Only for Undo right after a removal on this phone.
+async function unhideEntry(db, id) {
+  await db.runAsync('UPDATE entries SET hidden = 0 WHERE id = ?', id);
+}
+
+async function readSettings(db) {
+  const rows = await db.getAllAsync('SELECT key, value FROM settings');
+  return Object.fromEntries(rows.map(({ key, value }) => [key, JSON.parse(value)]));
+}
+
+async function writeSetting(db, key, value) {
+  await db.runAsync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    key, JSON.stringify(value));
+}
+
+async function readFavorites(db) {
+  const rows = await db.getAllAsync('SELECT key, payload, created_at FROM favorites ORDER BY created_at DESC');
+  return rows.map(({ key, payload, created_at: createdAt }) => ({ ...JSON.parse(payload), key, createdAt }));
+}
+
+async function putFavorite(db, food, createdAt = new Date().toISOString()) {
+  const { key, createdAt: _ignored, lastDay, ...payload } = food;
+  await db.runAsync('INSERT INTO favorites (key, payload, created_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING',
+    key, JSON.stringify(payload), createdAt);
+}
+
+async function removeFavorite(db, key) {
+  await db.runAsync('DELETE FROM favorites WHERE key = ?', key);
+}
+
+module.exports = {
+  initialize, readEntries, putEntry, hideEntry, unhideEntry, readSettings, writeSetting,
+  readFavorites, putFavorite, removeFavorite, schemaVersion: migrations.length,
+};

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildBackup, readBackup, restorePlan } = require('../src/backup');
+const { buildBackup, readBackup, restorePlan, restoreExtras } = require('../src/backup');
 
 const entry = (id, extra = {}) => ({ id, day: '2026-11-19', meal: 'Lunch', name: 'Soup ' + id, amount: '1 bowl',
   time: '', source: 'manual', kcal: 200, protein: 10, carbs: null, fat: 5, fiber: 2, ...extra });
@@ -47,4 +47,17 @@ test('invalid backups are rejected before anything is restored', () => {
   assert.throws(() => readBackup(bad), /2 unreadable entries/);
   const future = JSON.stringify({ app: 'nutrition-journal', format: 99, entries: [] });
   assert.throws(() => readBackup(future), /newer version/);
+});
+
+test('v0.2.0 backups still restore, and favorites and goals merge without overwriting', () => {
+  const v020 = JSON.stringify({ app: 'nutrition-journal', format: 1, entries: [entry('a')] });
+  const old = readBackup(v020);
+  assert.deepEqual([old.favorites, old.settings], [[], {}]);
+  const backup = readBackup(buildBackup([], { ...meta,
+    favorites: [{ key: 'k1', name: 'Oats' }, { key: 'k2', name: 'Soup' }],
+    settings: { goals: { kcal: 2000 }, units: 'lb' } }));
+  const extras = restoreExtras(backup, { favorites: [{ key: 'k1', name: 'Oats' }], settings: { goals: { kcal: 1800 } } });
+  assert.deepEqual(extras.favorites.map((food) => food.key), ['k2']);
+  assert.deepEqual(extras.settings, { units: 'lb' });
+  assert.throws(() => readBackup(JSON.stringify({ app: 'nutrition-journal', format: 2, entries: [], favorites: [{}] })), /favorites/);
 });

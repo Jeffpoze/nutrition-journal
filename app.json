@@ -2,7 +2,7 @@
   "expo": {
     "name": "Nutrition Journal",
     "slug": "nutrition-journal",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "backgroundColor": "#111B16",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.jeffpoze.nutritionjournal",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0E1A16"
@@ -21,11 +21,16 @@
       "allowBackup": false
     },
     "plugins": [
-      ["expo-camera", {
-        "cameraPermission": "Allow Nutrition Journal to scan food barcodes.",
-        "recordAudioAndroid": false,
-        "microphonePermission": false
-      }]
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Nutrition Journal to scan food barcodes.",
+          "recordAudioAndroid": false,
+          "microphonePermission": false
+        }
+      ],
+      "@react-native-community/datetimepicker",
+      "expo-font"
     ]
   }
 }
