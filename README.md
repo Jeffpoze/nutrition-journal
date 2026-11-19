@@ -23,7 +23,19 @@ npm start
 
 The tests exercise CSV parsing and duplicate handling. The bundle command checks Metro compilation for Android and iOS. Camera, file picker and storage should be smoke-tested on a physical phone.
 
-## Build for your phone
+## Download the Pixel APK from GitHub
+
+Once published, download `NutritionJournal.apk` from [Releases](../../releases) while signed into GitHub with access to this private repo. The standalone APK works without Expo or weekly renewal.
+
+To publish the first release:
+
+1. On your Mac, run `bash scripts/setup-android-signing.sh` from a current copy of the repo. If GitHub CLI is already signed in, the script can save the repository secret directly. Otherwise, it copies the signing pack to your clipboard.
+2. If prompted, open [Actions repository secrets](../../settings/secrets/actions), choose **New repository secret**, and save it as `ANDROID_SIGNING_PACK`. Clear your clipboard after saving. Keep the private local backup the script identifies.
+3. Open [Android APK](../../actions/workflows/android-apk.yml) in GitHub and choose **Run workflow** on `main`. The workflow builds the standalone arm64 APK, signs and verifies it, then attaches it to the GitHub release.
+
+For subsequent releases, increase both `expo.version` and `expo.android.versionCode` in `app.json`, and reuse the same signing secret so the APK updates in place.
+
+## Build with Expo
 
 The preview profile creates an installable Android APK and an internal iOS build. EAS requires an Expo account and platform signing credentials. Reuse the same Android signing key for upgrades.
 
