@@ -2,7 +2,7 @@
   "expo": {
     "name": "Nutrition Journal",
     "slug": "nutrition-journal",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "backgroundColor": "#111B16",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.jeffpoze.nutritionjournal",
-      "versionCode": 3,
+      "versionCode": 4,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0E1A16"

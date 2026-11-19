@@ -1,6 +1,6 @@
 {
   "name": "nutrition-journal",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Personal food journal for iPhone and Android",
   "main": "index.js",
   "scripts": {
