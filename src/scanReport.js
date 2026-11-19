@@ -1,28 +1,30 @@
 // Reads an Arboleaf "Body Composition Analysis" report from text recognised on the phone (Apple Vision on iPhone,
 // ML Kit on Android). The report's PDF is pictures of pages, so text recognition is the only way in.
-// It returns the values it is confident about and a list of what needs a look; the person reviews everything
-// before it is saved. Numbers are taken from the report as written, never computed, except where two of the
-// report's own numbers must agree (they are used as a check, not as a value).
+//
+// Recognisers return the same words in different orders (by line, by column, by block) and misread small print,
+// so values are not read by position. They are found by the report's own arithmetic, which holds in any order:
+//   weight = body fat mass + fat-free mass        body fat % = fat mass ÷ weight
+//   fat-free mass = soft lean mass + bone mass     body water is printed twice in a row
+//   BMI = weight ÷ height² (height is on the report)
+// Everything is returned for review before saving; nothing is computed into a value — the arithmetic only picks
+// which printed number is which.
 
-// Common misreads of "lb": "Ib", "1b", "b". "281b" is "28lb"; "25.21b" is "25.2lb".
+// Common misreads of "lb": "Ib", "1b", "b", and "16"/"10" glued to a decimal ("109.216" is "109.2lb").
 function normalise(text) {
   return text
     .replace(/[|•_~—–-]{2,}/g, ' ')
-    // Some recognisers read the range sign "~" as a dash: "50.2-65.2" is a range, not a subtraction.
     .replace(/(\d)\s?[-–]\s?(\d)/g, '$1~$2')
-    // Unit labels under the table's row names, such as "(lb)", "(Ib)", "(1b)", "(L)" or "(kg/m²)", aren't values.
     .replace(/\((?:[1lI]?b|L|kg\/m[^)]{0,3})\)/g, ' ')
     .replace(/(\d+(?:\.\d+)?)\s?[1lI]b\b/g, '$1lb')
+    .replace(/(\d+\.\d)1[06]\b/g, '$1lb')
+    .replace(/(?<![\d.])(\d{2,3})1[06](?![\d.%~])/g, (match, value) => (Number(value) >= 20 ? value + 'lb' : match))
     .replace(/(\d)\s?kca[l1I]\b/gi, '$1 kcal')
     .replace(/\s+/g, ' ');
 }
 
 const num = (value) => (value == null ? null : Number(String(value).replace(',', '.')));
-const pick = (text, pattern) => {
-  const match = text.match(pattern);
-  return match ? num(match[1]) : null;
-};
 const near = (a, b, tolerance) => a != null && b != null && Math.abs(a - b) <= tolerance;
+const between = (value, low, high) => value != null && value >= low && value <= high;
 
 function readDate(text) {
   const match = text.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
@@ -31,22 +33,121 @@ function readDate(text) {
   return new Date(year, month - 1, day, hour, minute).toISOString();
 }
 
-// The first table lists, in order: body water, body water again, soft lean mass, protein, bone mass, body fat mass,
-// then fat-free mass and weight. Ranges ("50.2~65.2") are skipped.
-function readTable(text) {
-  const start = text.search(/Body Composition Analysis\s+Values/i);
-  if (start < 0) return null;
-  const end = text.search(/Muscle Fat Analysis/i);
-  const slice = text.slice(start, end > start ? end : start + 800).replace(/\d+(?:\.\d+)?~\d+(?:\.\d+)?/g, ' ');
-  const numbers = [...slice.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d)?)(?![\d.%~])/g)].map((match) => num(match[1]));
-  if (numbers.length < 8) return null;
-  const [bodyWater, , softLeanMass, protein, boneMass, fatMass, leanMass, weight] = numbers;
-  return { bodyWater, softLeanMass, protein, boneMass, fatMass, leanMass, weight };
+function readHeightInches(text) {
+  const feet = text.match(/Height:\s?(\d)\s?['’]?\s?(\d{1,2})/i);
+  if (feet) return Number(feet[1]) * 12 + Number(feet[2]);
+  const cm = text.match(/Height:\s?(\d{3})\s?cm/i);
+  return cm ? Number(cm[1]) / 2.54 : null;
 }
 
-// Segments come row by row across the two body drawings: arms (muscle L, R, fat L, R), trunk (muscle, fat),
-// legs (muscle L, R, fat L, R). Each is a pound value; "Weight Control" values after them are not segments.
-function readSegments(text) {
+// Plain numbers in a stretch of text: ranges ("50.2~65.2"), percentages and kcal are left out.
+function plainNumbers(slice) {
+  const cleaned = slice.replace(/\d+(?:\.\d+)?~\d+(?:\.\d+)?/g, ' ').replace(/\d+(?:\.\d+)?\s?(%|kcal)/g, ' ');
+  return [...cleaned.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d)?)(?:lb)?(?![\d.])/g)].map((match) => num(match[1]));
+}
+
+// The first table ends where the bar charts start; their scale ticks ("85 115 145…") would otherwise look like values.
+function tableNumbers(text, until) {
+  const start = Math.max(0, text.search(/Body Composition Analysis/i));
+  const end = text.slice(start).search(until);
+  return plainNumbers(text.slice(start, end > 0 ? start + end : undefined));
+}
+
+function readCore(text) {
+  const narrow = tableNumbers(text, /Muscle Fat Analysis/i);
+  const wide = tableNumbers(text, /Muscle Balance|Segmental Fat/i);
+  const values = readTable(text, narrow);
+  return values.weight != null ? values : readTable(text, wide);
+}
+
+function readTable(text, table) {
+  const decimals = [...text.matchAll(/(?<![\d.])(\d{1,2}\.\d)(?![\d.~])/g)].map((match) => num(match[1]));
+  const values = {};
+
+  // Weight, fat mass and fat-free mass: the weight for which two other printed numbers add up to it,
+  // preferring one confirmed by a printed body fat %.
+  let best = null;
+  for (const weight of table) {
+    if (!between(weight, 60, 700)) continue;
+    for (const fat of table) {
+      if (!between(fat, 2, weight * 0.75)) continue;
+      const lean = table.find((value) => between(value, 30, weight) && value !== fat && near(fat + value, weight, 0.6));
+      if (lean == null) continue;
+      const percent = decimals.find((value) => near((fat / weight) * 100, value, 0.3));
+      const score = weight + (percent != null ? 1000 : 0);
+      if (!best || score > best.score) best = { weight, fat, lean, percent, score };
+    }
+  }
+  if (best) {
+    Object.assign(values, { weight: best.weight, fatMass: best.fat, leanMass: best.lean });
+    if (best.percent != null) values.bodyFat = best.percent;
+  }
+
+  // Body water is printed twice in a row (its value and its column).
+  for (let i = 0; i + 1 < table.length; i++) {
+    if (table[i] === table[i + 1] && between(table[i], 10, 120) && table[i] !== values.weight) { values.bodyWater = table[i]; break; }
+  }
+  // Soft lean mass + bone mass = fat-free mass.
+  if (values.leanMass != null) {
+    // Printed values carry a decimal; prefer pairs where both do.
+    const ordered = [...table].sort((a, b) => Number(Number.isInteger(a)) - Number(Number.isInteger(b)));
+    for (const bone of ordered) {
+      if (!between(bone, 1, 30)) continue;
+      const soft = table.find((value) => between(value, 20, values.leanMass) && near(value + bone, values.leanMass, 0.6));
+      if (soft != null) { values.boneMass = bone; values.softLeanMass = soft; break; }
+    }
+    if (values.boneMass == null) {
+      // Without soft lean mass on the page, bone is the small decimal in the table that isn't anything else.
+      const bone = table.find((value) => between(value, 1, 30) && !Number.isInteger(value) && value !== values.bodyFat);
+      if (bone != null) values.boneMass = bone;
+    }
+  }
+  // Protein: the remaining decimal in the table, in its plausible range.
+  const used = new Set([values.weight, values.fatMass, values.leanMass, values.bodyWater, values.softLeanMass, values.boneMass]);
+  const protein = table.find((value) => between(value, 5, 150) && !used.has(value) && !Number.isInteger(value));
+  if (protein != null) values.protein = protein;
+
+  // BMI must match the weight and the height printed on the report.
+  const inches = readHeightInches(text);
+  if (inches && values.weight) {
+    const expected = (703 * values.weight) / (inches * inches);
+    const bmi = decimals.find((value) => between(value, 12, 70) && near(value, expected, 0.4));
+    if (bmi != null) values.bmi = bmi;
+  }
+  // Visceral fat is a small whole number printed right after body fat % (sometimes with a range between).
+  if (values.bodyFat != null) {
+    const visceral = text.match(new RegExp(`(?<![\\d.])${String(values.bodyFat).replace('.', '\\.')}\\s+(?:[\\d.]+~[\\d.]+\\s+)?(\\d{1,2})(?![\\d.%~])`));
+    if (visceral && between(num(visceral[1]), 1, 59)) values.visceralFat = num(visceral[1]);
+  }
+  return values;
+}
+
+function readExtras(text, values) {
+  const bmr = text.match(/(\d{3,4}(?:\.\d)?)\s?kcal/i);
+  if (bmr && between(num(bmr[1]), 500, 5000)) values.bmr = num(bmr[1]);
+
+  // Skeletal muscle: a decimal or pound value after the label; scale ticks on the bar chart are whole numbers.
+  const skeletal = [...text.matchAll(/Skeletal[^0-9]{0,40}(\d{2,3}(?:\.\d)?)(lb)?(?![\d%~])/gi)]
+    .map((match) => ({ value: num(match[1]), sure: Boolean(match[2]) || match[1].includes('.') }))
+    .filter((item) => item.sure && between(item.value, 20, 250) && item.value !== values.weight);
+  if (skeletal.length) values.skeletalMuscle = skeletal[0].value;
+
+  const subcutaneous = text.match(/Subcutaneous[^%]{0,120}?(?<![\d.])(\d{1,2}(?:\.\d)?)%/i);
+  if (subcutaneous && between(num(subcutaneous[1]), 2, 70)) values.subcutaneousFat = num(subcutaneous[1]);
+
+  // Metabolic age: the first bare whole number after the label (not a %, kcal, pounds or a range).
+  const after = text.split(/Metabolic\s+Age/i)[1];
+  if (after) {
+    const age = after.slice(0, 220).replace(/\d+(?:\.\d+)?~\d+(?:\.\d+)?/g, ' ').replace(/\d+(?:\.\d+)?\s?(%|kcal|lb)/g, ' ')
+      .match(/(?<![\d.])(\d{2,3})(?![\d.])/);
+    if (age && between(num(age[1]), 15, 110)) values.metabolicAge = num(age[1]);
+  }
+}
+
+// Segments, read row by row across the two body drawings (arms, trunk, legs; muscle then fat). Only kept when
+// they agree with the report: fat by segment adds up to about the body fat mass, the two sides are close, and the
+// trunk carries the most muscle.
+function readSegments(text, values) {
   const start = text.search(/Muscle Balance/i);
   if (start < 0) return null;
   const endMatch = text.slice(start).search(/Nutrition Evaluation|Weight Control|Normal weight/i);
@@ -54,6 +155,11 @@ function readSegments(text) {
   const pounds = [...slice.matchAll(/(?<![\d.+-])(\d{1,3}(?:\.\d)?)lb/g)].map((match) => num(match[1]));
   if (pounds.length < 10) return null;
   const [lArmM, rArmM, lArmF, rArmF, trunkM, trunkF, lLegM, rLegM, lLegF, rLegF] = pounds;
+  const fatSum = lArmF + rArmF + trunkF + lLegF + rLegF;
+  const sides = near(lArmM, rArmM, 3) && near(lLegM, rLegM, 6) && near(lArmF, rArmF, 3) && near(lLegF, rLegF, 4);
+  const shape = trunkM > lLegM && lLegM > lArmM;
+  const fatAgrees = values.fatMass == null || near(fatSum, values.fatMass, Math.max(4, values.fatMass * 0.12));
+  if (!sides || !shape || !fatAgrees) return null;
   return {
     segmentMuscle: { leftArm: lArmM, rightArm: rArmM, trunk: trunkM, leftLeg: lLegM, rightLeg: rLegM },
     segmentFat: { leftArm: lArmF, rightArm: rArmF, trunk: trunkF, leftLeg: lLegF, rightLeg: rLegF },
@@ -65,47 +171,20 @@ function parseArboleafReport(lines) {
   if (!/Body Composition Analysis/i.test(text)) {
     return { ok: false, values: {}, checks: ['This doesn\'t look like an Arboleaf body composition report.'] };
   }
-  const values = {};
+  const values = readCore(text);
+  readExtras(text, values);
   const checks = [];
-  const table = readTable(text);
-  if (table) Object.assign(values, table);
-  else checks.push('The main table couldn\'t be read: enter weight, water, protein, bone and fat mass from the report.');
-
-  const skeletal = pick(text, /Skeletal\s+(?:Muscle\s+)?(\d{2,3}(?:\.\d)?)lb/i) ?? pick(text, /(\d{2,3}(?:\.\d)?)lb\s+Muscle/i);
-  if (skeletal != null) values.skeletalMuscle = skeletal;
-  const lbm = pick(text, /LBM[^0-9]{0,40}(\d{2,3}(?:\.\d)?)lb/i);
-  if (lbm != null) values.leanMass = values.leanMass ?? lbm;
-  const bmr = pick(text, /(\d{3,4}(?:\.\d)?)\s?kcal/i);
-  if (bmr != null) values.bmr = bmr;
-  const subcutaneous = pick(text, /Subcutaneous\s+Fat\s+(\d{1,2}(?:\.\d)?)%/i);
-  if (subcutaneous != null) values.subcutaneousFat = subcutaneous;
-  const metabolicAge = pick(text, /Metabolic\s+Age\s+(\d{2,3})\b/i);
-  if (metabolicAge != null) values.metabolicAge = metabolicAge;
-  // The fat analysis ends with BMI, its normal range, a scale mark, body fat % and visceral fat, then "Body Balance".
-  const fat = text.match(/(\d{2}\.\d)\s+[\d.]+~[\d.]+\s+\d{2}\s+(\d{1,2}\.\d)\s+(\d{1,2})\s+Body Balance/i)
-    ?? text.match(/()(\d{1,2}\.\d)\s+(\d{1,2})\s+Body Balance/i);
-  if (fat) {
-    if (fat[1]) values.bmi = num(fat[1]);
-    values.bodyFat = num(fat[2]);
-    values.visceralFat = num(fat[3]);
+  if (values.weight == null) checks.push('Weight, fat mass and fat-free mass couldn\'t be matched: enter them from the report.');
+  const missing = [['bodyWater', 'body water'], ['protein', 'protein'], ['boneMass', 'bone mass'], ['skeletalMuscle', 'skeletal muscle'],
+    ['visceralFat', 'visceral fat'], ['softLeanMass', 'soft lean mass']].filter(([key]) => values[key] == null).map(([, label]) => label);
+  if (missing.length) checks.push(`Not read: ${missing.join(', ')}. Type them in from the report if you want them.`);
+  const segments = readSegments(text, values);
+  if (segments) {
+    Object.assign(values, segments);
+    checks.push('Check the arm, leg and trunk values: they\'re read from around the body drawings.');
+  } else {
+    checks.push('Muscle and fat by segment couldn\'t be read reliably; they\'re left blank.');
   }
-
-  // The report's own numbers must agree; if they don't, something was misread.
-  if (values.weight != null && values.fatMass != null && values.leanMass != null
-    && !near(values.fatMass + values.leanMass, values.weight, 1)) {
-    checks.push('Weight, fat mass and fat-free mass don\'t add up: check them against the report.');
-  }
-  if (values.bodyFat != null && values.fatMass != null && values.weight
-    && !near((values.fatMass / values.weight) * 100, values.bodyFat, 1)) {
-    checks.push('Body fat % doesn\'t match fat mass and weight: check it.');
-  }
-  if (skeletal == null) checks.push('Skeletal muscle wasn\'t found.');
-
-  const segments = readSegments(text);
-  if (segments) Object.assign(values, segments);
-  else checks.push('Muscle and fat by segment couldn\'t be read; they can be left blank.');
-  if (segments) checks.push('Check the arm, leg and trunk values: they\'re read from around the body drawings.');
-
   return { ok: Object.keys(values).length > 0, takenAt: readDate(text), values, checks };
 }
 

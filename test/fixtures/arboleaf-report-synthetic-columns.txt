@@ -1,0 +1,212 @@
+ID:Example Person
+Body Composition Analysis
+Height:5'10"
+Age:45
+Gender:Male
+| Body Composition Analysis
+Values
+Body Water Soft Lean
+Fat Free
+Vass
+Mass
+Body Water
+48.1
+48.1
+Protein
+Bone Mass
+Body Fat
+Mass
+31.6
+150
+6.9
+40
+Weight
+45.2~58.7
+23.8~29.2
+5.9~9.9
+190.0
+18.9~37.8
+Muscle Fat Analysis
+Normal
+Over
+Weight
+(1b)
+Body Fat M
+• 190.0
+• 40
+Skeletal Mu
+92.4
+170%
+Normal Hang:
+132.5~179.1
+18.9~37.8
+67.5~82.6
+| Fat Analysis
+Under
+Over
+Normal Range
+BMI
+PBF(%)
+25 27.3
+21.1
+5.4~22.5
+VisceralFat
+Muscle Balance
+Soft Lean Mass
+Evaluation
+Body Fat Mass
+I Segmental Fat Analysis
+Evaluation
+8.21b
+91.9%
+Sufficient
+58.01b
+88.8%
+Under
+7.9lb
+92.7%
+Sufficient
+41b
+255.8%
+Over
+24lb
+254.9%
+Over
+40
+265.9%
+Over
+25.21b
+96.8%
+Sufficient
+22.31b
+98%
+Sufficient
+6.2lb
+164.5%
+Over
+7.41b
+165.9%
+Over
+03/02/2026 07:45
+| Nutrition Evaluation
+Body Water
+Protein
+Over
+Mass
+Bone Mass
+Normal
+Lack
+| Additional Data
+Subcutaneous
+Percentage
+BRetabolic
+LBM
+t-free Body
+Skeletal
+Muscle
+Metabolic Age
+18.0%
+7.7~15
+1850kcal
+1822.5~2156.5
+15016
+92.416
+47
+120.6~147.2
+67.5~82.6
+| Fat Analysis
+BMI Under Normal over excessively
+•Normal E Miesity
+•Obesity
+| Body Balance
+Upper
+•Balanced Slightly
+•Balanced
+Upper and
+extremities
+_Balanced E unever
+Slightly
+Body Strength
+Upper
+Normal Insufficient • Developed
+Normal Insufficient • Developed
+Muscle
+| Fitness score
+Normal Insufficient • Developed
+Fitness score: 70.0/100
+| Weight Control
+Normal weight
+Weight Control
+Fat mass control
+Muscle control
+1991b
+-22.21b
+-22.21b
++01b
+I Balanced muscle mass ratio
+Muscle Mass Percentage
+Evaluation
+I Segmental fat percentage analysis
+Body Fat.
+evaluatiol
+3.7%
+Sufficient
+29.7%
+Under
+11.4%
+Sufficient
+3.8%
+Sufficient
+11.6%
+Sufficient
+1.8%
+Over
+12.7%
+Over
+3.3%
+Over
+1.8%
+Over
+3.4%
+Over
+| Body Shapes
+Very Muscular
+Fit
+Skinny
+| Additional Data
+Muscle Mass Percentage
+Subcutaneous Fat
+Skeletal Muscle (%)
+Bone Mass Percentage
+Protein Percentage
+Body Water Percentage
+SMI
+Waist-Hip Ratio
+I Analysis and Advice
+Muscular
+Normal
+Under Exercised
+72.7%
+45.3.5lb
+49.4%
+3.8%
+17.3%
+55.1%
+8.5
+1.02
+Heavy
+Overweight
+Skinny Fat
+50.8~62.1
+17.1~33.3
+30.5~37.4
+2.7~4.5
+10.8~13.1
+45~58.5
+6.3~7.7
+<=0.9
+Very ideal and healthy body composition state, strong muscles, high metabolism, healthy body fat. We recommend you to continue
+maintaining your current excellent exercise and dietary habits. You can try more diverse exercises for more fun and overall health.
+Maintain a balanced nutrition, focus on food quality, and keep up good hydration habits.
+Data results are for sports and fitness monitoring reference only and should not be used as the basis for medical devices. For diagnosis and treatment decisions,
+consult with a doctor and other healthcare professionals for advice
