@@ -55,6 +55,9 @@ export function ScaleWeigh({ onUse, autoStart = false }) {
       <Button compact kind="ghost" onPress={() => { stop(); setState('idle'); setReading(null); }}>Disconnect</Button>
     </Row>
     <T variant="hero" style={[styles.tabular, ui.center]} color={ready ? colors.text : colors.secondary}>{reading ? reading.grams.toFixed(1) : '—'}<T variant="caption"> g</T></T>
+    {reading && reading.unit !== 0x01 ? <T variant="caption" style={ui.center}>
+      Your scale's display is on another unit (ml or fl oz). NutriJournal still gets the exact grams, which is what food values are based on.
+    </T> : null}
     <Button kind="primary" icon="checkmark" disabled={!ready} onPress={() => onUse(reading.grams)}>
       {ready ? `Use ${reading.grams.toFixed(1)} g` : 'Waiting for a steady weight'}</Button>
   </View>;
