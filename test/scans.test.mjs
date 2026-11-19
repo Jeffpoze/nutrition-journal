@@ -1,0 +1,42 @@
+// Body scans and backups of every record list. Synthetic values only.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const scans = require('../src/scans.js');
+const backup = require('../src/backup.js');
+
+const at = (day) => new Date(day + 'T12:00:00').toISOString();
+
+test('a scan keeps the report values, blanks stay unknown, and impossible numbers are refused', () => {
+  const scan = scans.cleanScan({ weight: '180,5', skeletalMuscle: '80.2', visceralFat: '9', bodyWater: '', 'muscle.trunk': '50', 'fat.leftLeg': '6.1' },
+    { id: 's1', takenAt: at('2026-11-19') });
+  assert.equal(scan.day, '2026-11-19');
+  assert.deepEqual([scan.weight, scan.skeletalMuscle, scan.visceralFat, scan.bodyWater], [180.5, 80.2, 9, undefined]);
+  assert.deepEqual(scan.segmentMuscle, { trunk: 50 });
+  assert.deepEqual(scan.segmentFat, { leftLeg: 6.1 });
+  assert.throws(() => scans.cleanScan({ bmr: '90000' }, { id: 's', takenAt: at('2026-11-19') }), /BMR looks off/);
+  assert.throws(() => scans.cleanScan({}, { id: 's', takenAt: at('2026-11-19') }), /at least one value/);
+});
+
+test('scan trends are oldest first, with the change between the first and last scan', () => {
+  const list = [
+    { id: 'b', day: '2026-11-19', takenAt: at('2026-11-19'), skeletalMuscle: 81, source: 'x' },
+    { id: 'a', day: '2026-10-19', takenAt: at('2026-10-19'), skeletalMuscle: 79.5, source: 'x' },
+    { id: 'c', day: '2026-11-01', takenAt: at('2026-11-01'), source: 'x' },
+  ];
+  assert.deepEqual(scans.scanSeries(list, 'skeletalMuscle').map((point) => point.value), [79.5, 81]);
+  assert.equal(scans.scanChange(list, 'skeletalMuscle'), 1.5);
+  assert.equal(scans.scanChange(list, 'bmr'), null);
+});
+
+test('backups carry drinks, notes and scans, and a restore adds only what is missing', () => {
+  const drinks = [{ id: 'd1', day: '2026-11-19', ml: 250 }];
+  const notes = [{ id: 'note-2026-11-19', day: '2026-11-19', text: 'Felt good' }];
+  const scanList = [{ id: 's1', day: '2026-11-19', takenAt: at('2026-11-19'), weight: 180 }];
+  const read = backup.readBackup(backup.buildBackup([], { appVersion: 'test', schemaVersion: 8, drinks, notes, scans: scanList }));
+  assert.deepEqual([read.drinks, read.notes, read.scans], [drinks, notes, scanList]);
+  const extras = backup.restoreExtras(read, { favorites: [], settings: {}, drinks, notes: [], scans: [] });
+  assert.deepEqual([extras.drinks.length, extras.notes.length, extras.scans.length], [0, 1, 1]);
+});

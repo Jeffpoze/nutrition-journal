@@ -38,6 +38,7 @@ import { ExerciseHistorySheet, RoutineEditor, WalkSheet } from './TrainingViews'
 import { DayNote, NextUp, WaterQuick } from './TodayViews';
 import { EatingWindow, MacroFillSheet, MealActionsSheet, WeekSummaryCard } from './DiaryViews';
 import { weekSummary } from './summary';
+import { BodyScansCard, ScanSheet } from './ScanViews';
 
 import { shortDay } from './format';
 
@@ -109,6 +110,8 @@ function Journal() {
   const [meals, setMeals] = useState([]);
   const [drinks, setDrinks] = useState([]);
   const [notes, setNotes] = useState([]);
+  const [scans, setScans] = useState([]);
+  const [scanning, setScanning] = useState(false);
   const [editingRoutine, setEditingRoutine] = useState(false);
   const [exerciseView, setExerciseView] = useState(null);
   const [walking, setWalking] = useState(false);
@@ -129,9 +132,11 @@ function Journal() {
   const lock = useRef(false);
 
   const reload = useCallback(async ({ fromSync = false } = {}) => {
-    const [all, favs, prefs, sessions, health, doseList, mealList, drinkList, noteList] = await Promise.all([storage.readEntries(db),
+    const [all, favs, prefs, sessions, health, doseList, mealList, drinkList, noteList, scanList] = await Promise.all([storage.readEntries(db),
       storage.readFavorites(db), storage.readSettings(db), storage.readRecords(db, 'workouts'), storage.readHealthSamples(db),
-      storage.readRecords(db, 'doses'), storage.readRecords(db, 'meals'), storage.readRecords(db, 'drinks'), storage.readRecords(db, 'notes')]);
+      storage.readRecords(db, 'doses'), storage.readRecords(db, 'meals'), storage.readRecords(db, 'drinks'), storage.readRecords(db, 'notes'),
+      storage.readRecords(db, 'scans')]);
+    setScans(scanList);
     setMeals(mealList);
     setDrinks(drinkList);
     setNotes(noteList);
@@ -446,6 +451,18 @@ function Journal() {
     run(async () => { await storage.hideRecord(db, 'drinks', last.id); await reload(); });
   }
 
+  function saveScan(scan) {
+    run(async () => {
+      await storage.putRecord(db, 'scans', scan);
+      await reload();
+      setScanning(false);
+      setToast({ message: 'Body scan saved', action: 'Undo', onAction: async () => {
+        await storage.hideRecord(db, 'scans', scan.id);
+        await reload();
+      } });
+    });
+  }
+
   const noteFor = (day) => notes.find((note) => note.day === day) ?? null;
   function saveNote(day, text) {
     run(async () => {
@@ -742,8 +759,7 @@ function Journal() {
       file.create();
       await file.write(buildBackup(await storage.readEntries(db), {
         appVersion, schemaVersion: storage.schemaVersion, favorites: await storage.readFavorites(db),
-        settings: await storage.readSettings(db), workouts: await storage.readRecords(db, 'workouts'),
-        doses: await storage.readRecords(db, 'doses'), health: await storage.readHealthSamples(db), meals: await storage.readRecords(db, 'meals') }));
+        settings: await storage.readSettings(db), health: await storage.readHealthSamples(db), ...(await recordLists(db)) }));
       // The copy stays in the app's private cache until the next backup replaces it,
       // because some share targets read the file after the share sheet closes.
       await shareAsync(file.uri, { mimeType: 'application/json', UTI: 'public.json', dialogTitle: 'Save diary backup' });
@@ -758,13 +774,14 @@ function Journal() {
       const backup = readBackup(source);
       const preview = restorePlan(backup, await storage.readEntries(db));
       const extras = restoreExtras(backup, { favorites: await storage.readFavorites(db), settings: await storage.readSettings(db),
-        workouts: await storage.readRecords(db, 'workouts'), doses: await storage.readRecords(db, 'doses'), meals: await storage.readRecords(db, 'meals') });
+        ...(await recordLists(db)) });
       const lines = [
         plural(preview.add.filter((entry) => !entry.hidden).length, 'entry') + ' to add',
         plural(preview.hide.length, 'entry') + ' removed in the backup',
         plural(preview.unchanged, 'entry') + ' already on this phone (kept as is)',
         plural(extras.favorites.length, 'favorite') + ' to add',
         plural(extras.workouts.length, 'workout') + ', ' + plural(extras.doses.length, 'dose') + ' and ' + plural(extras.meals.length, 'saved meal') + ' to add',
+        plural(extras.drinks.length, 'water log') + ', ' + plural(extras.notes.length, 'note') + ' and ' + plural(extras.scans.length, 'body scan') + ' to add',
         plural(extras.health.length, 'Apple Health sample') + ' to copy',
       ];
       if (preview.conflicts.length) lines.push(plural(preview.conflicts.length, 'entry') + ' skipped: daily total and foods on the same date');
@@ -776,11 +793,10 @@ function Journal() {
           await db.withExclusiveTransactionAsync(async (transaction) => {
             result = restorePlan(backup, await storage.readEntries(transaction));
             const more = restoreExtras(backup, { favorites: await storage.readFavorites(transaction),
-              settings: await storage.readSettings(transaction), workouts: await storage.readRecords(transaction, 'workouts'),
-              doses: await storage.readRecords(transaction, 'doses'), meals: await storage.readRecords(transaction, 'meals') });
-            for (const item of more.meals) await storage.putRecord(transaction, 'meals', item);
-            for (const item of more.workouts) await storage.putRecord(transaction, 'workouts', item);
-            for (const item of more.doses) await storage.putRecord(transaction, 'doses', item);
+              settings: await storage.readSettings(transaction), ...(await recordLists(transaction)) });
+            for (const name of recordNames) {
+              for (const item of more[name]) await storage.putRecord(transaction, name, item);
+            }
             await storage.applyHealthChanges(transaction, { records: more.health });
             // A phone without Apple Health shows where its Health data came from and how fresh it is.
             if (!healthSupported && more.health.length) {
@@ -842,6 +858,7 @@ function Journal() {
             lastWeek={weekSummary({ days: weekOf(shiftDay(today, -7)), entries: visible, records: healthRecords, workouts, routine, doses })} />
           <WeightCard records={healthRecords} goal={settings.bodyGoals} range={range} />
           <BodyCompositionCard records={healthRecords} range={range} />
+          <BodyScansCard scans={scans} range={range} onAdd={() => setScanning(true)} />
           <DosesCard doses={doses} schedule={doseSchedule} onLogDose={() => setDosing(true)} onTaken={takenNow}
             onSchedule={() => setScheduling(true)} />
         </>} />}
@@ -878,6 +895,7 @@ function Journal() {
     <DoseSheet visible={dosing} last={doses.find((dose) => dose.origin === 'manual')} onClose={() => setDosing(false)} onSave={saveDose} />
     <MealActionsSheet target={mealTarget} today={today} onClose={() => setMealTarget(null)}
       onSave={(group) => { setMealTarget(null); afterSheet(() => setBuilding(group)); }} onCopy={copyMeal} onMove={moveMeal} onRemove={removeMeal} />
+    <ScanSheet visible={scanning} today={today} onClose={() => setScanning(false)} onSave={saveScan} />
     <MacroFillSheet visible={filling} groups={macroGaps} onClose={() => setFilling(false)} onApply={applyMacros} />
     <DoseScheduleSheet visible={scheduling} schedule={doseSchedule} last={doses[0]} onClose={() => setScheduling(false)}
       onSave={saveDoseSchedule} onRemove={removeDoseSchedule} />
@@ -892,6 +910,14 @@ function Journal() {
 }
 
 // Suggests the meal by time of day; the sheet always shows it before saving.
+// Every record list that backups carry and restores merge, in one place so none is left out.
+const recordNames = ['workouts', 'doses', 'meals', 'drinks', 'notes', 'scans'];
+async function recordLists(database) {
+  const lists = {};
+  for (const name of recordNames) lists[name] = await storage.readRecords(database, name);
+  return lists;
+}
+
 function defaultMeal() {
   const hour = new Date().getHours();
   if (hour < 11) return 'Breakfast';

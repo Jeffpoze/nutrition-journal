@@ -75,6 +75,14 @@ const migrations = [
      hidden INTEGER NOT NULL DEFAULT 0,
      payload TEXT NOT NULL
    );`,
+  // 8 (v0.4.1): body scans — a full body composition report (muscle, water, visceral fat, segments) per scan.
+  `CREATE TABLE IF NOT EXISTS scans (
+     id TEXT PRIMARY KEY NOT NULL,
+     day TEXT NOT NULL,
+     hidden INTEGER NOT NULL DEFAULT 0,
+     payload TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS scans_day ON scans(day);`,
 ];
 
 // Records the latest local change to a record so sync can upload it. Stamps only move forward.
@@ -84,7 +92,7 @@ async function touch(db, kind, id) {
     ON CONFLICT(kind, id) DO UPDATE SET updated = MAX(excluded.updated, sync_changes.updated + 1), pending = 1`,
   kind, String(id), Date.now());
 }
-const recordKind = { workouts: 'workout', doses: 'dose', meals: 'meal', drinks: 'drink', notes: 'note' };
+const recordKind = { workouts: 'workout', doses: 'dose', meals: 'meal', drinks: 'drink', notes: 'note', scans: 'scan' };
 
 // Workouts and doses share one shape: a JSON payload per id, newest first, removal as a marker.
 const recordTypes = new Set(Object.keys(recordKind));
