@@ -9,7 +9,7 @@ const sources = new Set(['manual', 'cronometer', 'summary']);
 const text = (value) => value === undefined || typeof value === 'string';
 
 function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString(), favorites = [], settings = {},
-  workouts = [], doses = [], health = [] }) {
+  workouts = [], doses = [], health = [], meals = [] }) {
   return JSON.stringify({
     app: 'nutrition-journal',
     format: FORMAT,
@@ -23,6 +23,7 @@ function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date
     workouts,
     doses,
     health,
+    meals,
   });
 }
 
@@ -56,12 +57,12 @@ function readBackup(source) {
   }
   const settings = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings) ? data.settings : {};
   const list = (name) => (Array.isArray(data[name]) ? data[name] : []);
-  for (const name of ['workouts', 'doses', 'health']) {
+  for (const name of ['workouts', 'doses', 'health', 'meals']) {
     if (list(name).some((item) => !item || typeof item.id !== 'string' || typeof item.day !== 'string')) {
       throw new Error(`This backup has unreadable ${name}. Nothing was restored.`);
     }
   }
-  return { ...data, favorites, settings, workouts: list('workouts'), doses: list('doses'), health: list('health') };
+  return { ...data, favorites, settings, workouts: list('workouts'), doses: list('doses'), health: list('health'), meals: list('meals') };
 }
 
 // Restore merges into the diary and never deletes anything local:
@@ -105,7 +106,7 @@ function restorePlan(backup, existing) {
 }
 
 // Favorites missing here are added. Settings fill in only what this phone hasn't set.
-function restoreExtras(backup, { favorites, settings, workouts = [], doses = [] }) {
+function restoreExtras(backup, { favorites, settings, workouts = [], doses = [], meals = [] }) {
   const known = new Set(favorites.map((food) => food.key));
   const ids = (items) => new Set(items.map((item) => item.id));
   const workoutIds = ids(workouts);
@@ -115,6 +116,7 @@ function restoreExtras(backup, { favorites, settings, workouts = [], doses = [] 
     // Workouts and doses already here keep this phone's version. Health samples are copies of Apple Health, so they are refreshed.
     workouts: backup.workouts.filter((item) => !workoutIds.has(item.id)),
     doses: backup.doses.filter((item) => !doseIds.has(item.id)),
+    meals: (backup.meals ?? []).filter((item) => !ids(meals).has(item.id)),
     health: backup.health,
     settings: Object.fromEntries(Object.entries(backup.settings).filter(([key]) => !(key in settings))),
   };

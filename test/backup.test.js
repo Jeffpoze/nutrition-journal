@@ -67,11 +67,12 @@ test('backups carry workouts, doses and Health samples, but not Health sync stat
     settings: { goals: { kcal: 2000 }, healthAnchors: { weight: 'x' }, healthConnected: true },
     workouts: [{ id: 'w1', day: '2026-11-16' }, { id: 'w2', day: '2026-11-18' }],
     doses: [{ id: 'd1', day: '2026-11-17' }],
-    health: [{ id: 'HK-1', day: '2026-11-18', type: 'weight' }] }));
+    health: [{ id: 'HK-1', day: '2026-11-18', type: 'weight' }], meals: [{ id: 'm1', day: '2026-11-19', name: 'Lunch', items: [] }] }));
   assert.deepEqual(Object.keys(backup.settings), ['goals']);
   const extras = restoreExtras(backup, { favorites: [], settings: {}, workouts: [{ id: 'w1' }], doses: [] });
   assert.deepEqual(extras.workouts.map((item) => item.id), ['w2']);
   assert.deepEqual(extras.doses.map((item) => item.id), ['d1']);
   assert.equal(extras.health.length, 1);
+  assert.deepEqual(extras.meals.map((item) => item.id), ['m1']);
   assert.throws(() => readBackup(JSON.stringify({ app: 'nutrition-journal', format: 3, entries: [], health: [{}] })), /health/);
 });

@@ -11,10 +11,10 @@ import { useFonts, Inter_400Regular, Inter_600SemiBold, Inter_800ExtraBold } fro
 import { importPlan, localDay, overlaps, parseCronometer } from './diary';
 import * as storage from './storage';
 import { buildBackup, readBackup, restoreExtras, restorePlan } from './backup';
-import { copyDay, foodKey, lastDays, rangeSummary, recentFoods, shiftDay, toFood, weekOf } from './foods';
+import { copyDay, foodKey, lastDays, makeMeal, rangeSummary, recentFoods, shiftDay, toFood, weekOf } from './foods';
 import { colors, space, touch } from './theme';
 import { Press, T, Toast } from './ui';
-import { EntrySheet, Sheet } from './components';
+import { EntrySheet, MealBuilder, Sheet } from './components';
 import { DiaryScreen, ProgressScreen, TodayScreen } from './screens';
 import { ImportReview, SettingsScreen } from './SettingsScreen';
 import LogFoodSheet from './LogFoodSheet';
@@ -89,13 +89,17 @@ function Journal() {
   const [healthErrors, setHealthErrors] = useState({});
   const [doses, setDoses] = useState([]);
   const [dosing, setDosing] = useState(false);
+  const [meals, setMeals] = useState([]);
+  const [building, setBuilding] = useState(null);
   const settingsRef = useRef({});
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
 
   const reload = useCallback(async () => {
-    const [all, favs, prefs, sessions, health, doseList] = await Promise.all([storage.readEntries(db), storage.readFavorites(db),
-      storage.readSettings(db), storage.readRecords(db, 'workouts'), storage.readHealthSamples(db), storage.readRecords(db, 'doses')]);
+    const [all, favs, prefs, sessions, health, doseList, mealList] = await Promise.all([storage.readEntries(db), storage.readFavorites(db),
+      storage.readSettings(db), storage.readRecords(db, 'workouts'), storage.readHealthSamples(db), storage.readRecords(db, 'doses'),
+      storage.readRecords(db, 'meals')]);
+    setMeals(mealList);
     setEntries(all);
     setWorkouts(sessions);
     setHealthRecords(health);
@@ -319,6 +323,46 @@ function Journal() {
     return true;
   }
 
+  // Logs every food of a saved meal at once. Resolves true once saved.
+  async function saveMany(items, name) {
+    const day = items[0]?.day;
+    const current = (await storage.readEntries(db, day)).filter((item) => !item.hidden);
+    if (current.some((item) => item.source === 'summary')) throw new Error('This date uses a Cronometer daily total. Remove it before logging foods.');
+    await db.withExclusiveTransactionAsync(async (transaction) => {
+      for (const item of items) await storage.putEntry(transaction, item);
+    });
+    await reload();
+    setLog(null);
+    setToast({ message: `Logged ${name} · ${plural(items.length, 'food')}`, action: 'Undo', onAction: async () => {
+      await db.withExclusiveTransactionAsync(async (transaction) => {
+        for (const item of items) await storage.hideEntry(transaction, item.id);
+      });
+      await reload();
+    } });
+    return true;
+  }
+
+  function saveMeal(name, chosen) {
+    const saved = makeMeal(name, chosen, { id: randomUUID(), day: today });
+    run(async () => {
+      await storage.putRecord(db, 'meals', saved);
+      await reload();
+      setBuilding(null);
+      setToast({ message: `Saved ${saved.name} · find it under Meals in Log food` });
+    });
+  }
+
+  function deleteMeal(saved) {
+    Alert.alert(`Delete ${saved.name}?`, 'Foods you already logged from it stay in your diary.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => run(async () => {
+        await storage.hideRecord(db, 'meals', saved.id);
+        await reload();
+        setLog(null);
+      }) },
+    ]);
+  }
+
   function remove(entry) {
     run(async () => {
       await storage.hideEntry(db, entry.id);
@@ -412,7 +456,7 @@ function Journal() {
       await file.write(buildBackup(await storage.readEntries(db), {
         appVersion, schemaVersion: storage.schemaVersion, favorites: await storage.readFavorites(db),
         settings: await storage.readSettings(db), workouts: await storage.readRecords(db, 'workouts'),
-        doses: await storage.readRecords(db, 'doses'), health: await storage.readHealthSamples(db) }));
+        doses: await storage.readRecords(db, 'doses'), health: await storage.readHealthSamples(db), meals: await storage.readRecords(db, 'meals') }));
       // The copy stays in the app's private cache until the next backup replaces it,
       // because some share targets read the file after the share sheet closes.
       await shareAsync(file.uri, { mimeType: 'application/json', UTI: 'public.json', dialogTitle: 'Save diary backup' });
@@ -427,13 +471,13 @@ function Journal() {
       const backup = readBackup(source);
       const preview = restorePlan(backup, await storage.readEntries(db));
       const extras = restoreExtras(backup, { favorites: await storage.readFavorites(db), settings: await storage.readSettings(db),
-        workouts: await storage.readRecords(db, 'workouts'), doses: await storage.readRecords(db, 'doses') });
+        workouts: await storage.readRecords(db, 'workouts'), doses: await storage.readRecords(db, 'doses'), meals: await storage.readRecords(db, 'meals') });
       const lines = [
         plural(preview.add.filter((entry) => !entry.hidden).length, 'entry') + ' to add',
         plural(preview.hide.length, 'entry') + ' removed in the backup',
         plural(preview.unchanged, 'entry') + ' already on this phone (kept as is)',
         plural(extras.favorites.length, 'favorite') + ' to add',
-        plural(extras.workouts.length, 'workout') + ' and ' + plural(extras.doses.length, 'dose') + ' to add',
+        plural(extras.workouts.length, 'workout') + ', ' + plural(extras.doses.length, 'dose') + ' and ' + plural(extras.meals.length, 'saved meal') + ' to add',
         plural(extras.health.length, 'Apple Health sample') + ' to copy',
       ];
       if (preview.conflicts.length) lines.push(plural(preview.conflicts.length, 'entry') + ' skipped: daily total and foods on the same date');
@@ -446,7 +490,8 @@ function Journal() {
             result = restorePlan(backup, await storage.readEntries(transaction));
             const more = restoreExtras(backup, { favorites: await storage.readFavorites(transaction),
               settings: await storage.readSettings(transaction), workouts: await storage.readRecords(transaction, 'workouts'),
-              doses: await storage.readRecords(transaction, 'doses') });
+              doses: await storage.readRecords(transaction, 'doses'), meals: await storage.readRecords(transaction, 'meals') });
+            for (const item of more.meals) await storage.putRecord(transaction, 'meals', item);
             for (const item of more.workouts) await storage.putRecord(transaction, 'workouts', item);
             for (const item of more.doses) await storage.putRecord(transaction, 'doses', item);
             await storage.applyHealthChanges(transaction, { records: more.health });
@@ -471,7 +516,7 @@ function Journal() {
     <View style={styles.grow}>
       {tab === 'today' && <TodayScreen day={today} entries={onDay(today)} goals={goals} onOpen={setOpen}
         onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })}
-        onSetGoals={() => setTab('settings')}
+        onSetGoals={() => setTab('settings')} onSaveMeal={setBuilding}
         workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }}
         dashboard={<TodayDashboard totals={dayTotals(onDay(today))} goals={goals} empty={!onDay(today).length}
           water={dailyTotals(healthRecords, 'water').get(today)?.value} waterGoal={settings.bodyGoals?.water}
@@ -480,7 +525,7 @@ function Journal() {
           supported={healthSupported} copied={settings.healthCopiedFrom} onConnect={connect} onLogDose={() => setDosing(true)} />} />}
       {tab === 'diary' && <DiaryScreen day={diaryDay} today={today} entries={onDay(diaryDay)} goals={goals}
         weekEntries={visible.filter((entry) => week.has(entry.day))} onSelectDay={setDiaryDay} onOpen={setOpen}
-        onLog={(meal, mode) => startLog(diaryDay, meal, mode ? { mode } : {})} onCopy={() => copyToToday()} />}
+        onLog={(meal, mode) => startLog(diaryDay, meal, mode ? { mode } : {})} onCopy={() => copyToToday()} onSaveMeal={setBuilding} />}
       {tab === 'progress' && <ProgressScreen summary={progress} goals={goals} range={range} onRange={setRange}
         training={{ routine, sessions: workouts, week: trainingWeek }}
         body={<>
@@ -499,8 +544,9 @@ function Journal() {
     <TabBar tab={tab} onChange={setTab} onAdd={() => setAdding(true)} />
     <QuickActions visible={adding} onClose={() => setAdding(false)} actions={quickActions} />
     <LogFoodSheet visible={Boolean(log)} day={log?.day ?? today} initialMeal={log?.meal} initialMode={log?.mode}
-      initialFood={log?.food} editing={log?.editing} recents={recents} favorites={favorites} makeId={randomUUID}
-      onClose={() => setLog(null)} onSave={saveEntry} />
+      initialFood={log?.food} editing={log?.editing} recents={recents} favorites={favorites} savedMeals={meals} makeId={randomUUID}
+      onClose={() => setLog(null)} onSave={saveEntry} onSaveMany={saveMany} onDeleteMeal={deleteMeal} />
+    <MealBuilder group={building} onClose={() => setBuilding(null)} onSave={saveMeal} />
     <EntrySheet entry={open} favorite={open ? favoriteKeys.has(foodKey(open)) : false} onClose={() => setOpen(null)}
       onRemove={remove} onFavorite={toggleFavorite}
       onEdit={(entry) => afterSheet(() => setLog({ day: entry.day, meal: entry.meal, editing: entry }))}

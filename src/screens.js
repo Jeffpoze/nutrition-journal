@@ -60,7 +60,7 @@ function WorkoutCard({ routine, day, session, week, onStart }) {
   </Card>;
 }
 
-export function TodayScreen({ day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard }) {
+export function TodayScreen({ day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal }) {
   const visible = entries.filter((entry) => !entry.hidden);
   const totals = dayTotals(visible);
   const summary = visible.find((entry) => entry.source === 'summary');
@@ -70,7 +70,8 @@ export function TodayScreen({ day, entries, goals, onLog, onScan, onOpen, onSetG
     {body}
     {workout ? <WorkoutCard {...workout} day={day} /> : null}
     {summary ? <Notice>This date uses a Cronometer daily total, so individual foods can't be added.</Notice> : null}
-    <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} showEmpty={!summary} />
+    <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} showEmpty={!summary}
+      onSaveMeal={onSaveMeal} />
   </Screen>;
 }
 
@@ -90,7 +91,7 @@ function WeekStrip({ day, today, onSelect, logged }) {
   </Row>;
 }
 
-export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectDay, onLog, onOpen, onCopy }) {
+export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectDay, onLog, onOpen, onCopy, onSaveMeal }) {
   const [picking, setPicking] = useState(false);
   const visible = entries.filter((entry) => !entry.hidden);
   const logged = new Set(weekEntries.filter((entry) => !entry.hidden).map((entry) => entry.day));
@@ -116,7 +117,7 @@ export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectD
     <WeekStrip day={day} today={today} onSelect={onSelectDay} logged={logged} />
     {visible.length ? <>
       <NutritionSummary totals={dayTotals(visible)} goals={goals} />
-      <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} />
+      <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} onSaveMeal={onSaveMeal} />
       {!summary && day !== today ? <Button icon="copy-outline" onPress={onCopy}>Copy these foods to today</Button> : null}
     </> : <Card><Empty icon="calendar-clear-outline" title={`Nothing logged for ${shortDay(day)}`}
       body="Backdated entries are saved to the date shown above." action="Log food" onAction={() => onLog()} /></Card>}

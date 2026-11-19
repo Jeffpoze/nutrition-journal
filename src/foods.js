@@ -89,6 +89,24 @@ function copyDay(entries, { day, makeId }) {
     .map((entry) => reuseFood(toFood(entry), { id: makeId(), day, meal: entry.meal || 'Uncategorized' }));
 }
 
+// A saved meal keeps a snapshot of each food, so later edits to the diary never change it.
+function makeMeal(name, entries, { id, day }) {
+  const title = String(name ?? '').trim();
+  if (!title) throw new Error('Give the meal a name.');
+  const items = entries.filter((entry) => entry.source !== 'summary').map(toFood);
+  if (!items.length) throw new Error('Choose at least one food.');
+  return { id, day, name: title, items };
+}
+
+// Logging a saved meal creates one new entry per food, scaled together.
+function logMeal(saved, { day, meal, factor = 1, makeId }) {
+  return saved.items.map((food) => reuseFood(food, { id: makeId(), day, meal, factor }));
+}
+
+function mealTotals(saved) {
+  return dayTotals(saved.items);
+}
+
 function filterFoods(foods, query) {
   const words = normalize(query).split(' ').filter(Boolean);
   if (!words.length) return foods;
@@ -149,5 +167,5 @@ function readGoals(values) {
 
 module.exports = {
   mealOrder, dayTotals, groupByMeal, foodKey, toFood, recentFoods, scaleAmount, reuseFood, copyDay,
-  filterFoods, rangeSummary, lastDays, shiftDay, weekOf, readGoals,
+  filterFoods, makeMeal, logMeal, mealTotals, rangeSummary, lastDays, shiftDay, weekOf, readGoals,
 };

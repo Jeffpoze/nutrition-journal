@@ -45,10 +45,17 @@ const migrations = [
      payload TEXT NOT NULL
    );
    CREATE INDEX IF NOT EXISTS health_samples_type_day ON health_samples(type, day);`,
+  // 5 (v0.3.0): saved meals, each a named list of food snapshots logged together.
+  `CREATE TABLE IF NOT EXISTS meals (
+     id TEXT PRIMARY KEY NOT NULL,
+     day TEXT NOT NULL,
+     hidden INTEGER NOT NULL DEFAULT 0,
+     payload TEXT NOT NULL
+   );`,
 ];
 
 // Workouts and doses share one shape: a JSON payload per id, newest first, removal as a marker.
-const records = new Set(['workouts', 'doses']);
+const records = new Set(['workouts', 'doses', 'meals']);
 function table(name) {
   if (!records.has(name)) throw new Error('Unknown record type: ' + name);
   return name;

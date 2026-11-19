@@ -89,3 +89,20 @@ test('goals are optional positive numbers', () => {
     { kcal: 2200, protein: null, carbs: null, fat: null, fiber: 30.5 });
   assert.throws(() => f.readGoals({ kcal: '0' }));
 });
+
+test('a saved meal logs each food as a new entry and keeps its own copy of the values', () => {
+  const lunch = [entry('r', { name: 'Rice', amount: '0.5 cup', kcal: 90 }), entry('c', { name: 'Chicken', amount: '200 g', kcal: 260 }),
+    entry('t', { source: 'summary', name: 'Cronometer daily total' })];
+  const saved = f.makeMeal(' Rice and chicken ', lunch, { id: 'm1', day: '2026-11-19' });
+  assert.equal(saved.name, 'Rice and chicken');
+  assert.deepEqual(saved.items.map((item) => item.name), ['Rice', 'Chicken']);
+  assert.equal(f.mealTotals(saved).kcal.value, 350);
+  lunch[0].kcal = 999;
+  assert.equal(saved.items[0].kcal, 90);
+  let n = 0;
+  const logged = f.logMeal(saved, { day: '2026-11-20', meal: 'Dinner', factor: 1.5, makeId: () => 'e' + ++n });
+  assert.deepEqual(logged.map((item) => [item.id, item.day, item.meal, item.amount, item.kcal]),
+    [['e1', '2026-11-20', 'Dinner', '0.8 cup', 135], ['e2', '2026-11-20', 'Dinner', '300 g', 390]]);
+  assert.throws(() => f.makeMeal('', lunch, { id: 'x', day: '2026-11-19' }), /name/);
+  assert.throws(() => f.makeMeal('Empty', [], { id: 'x', day: '2026-11-19' }), /at least one/);
+});

@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, gutter, radius, space } from './theme';
-import { Button, Card, IconButton, Notice, Press, Progress, Row, T, styles as ui } from './ui';
+import { Button, Card, Field, IconButton, Notice, Press, Progress, Row, T, styles as ui } from './ui';
 import { grams, labels, number, sourceLabel, units } from './format';
 import { Bar, NutrientIcon, nutrientStyle } from './charts';
 
@@ -95,7 +95,7 @@ function EntryRow({ entry, onOpen }) {
 }
 
 // Meal groups. `showEmpty` lists the usual meals with an add button even when nothing is logged.
-export function MealList({ groups, onOpen, onAdd, showEmpty }) {
+export function MealList({ groups, onOpen, onAdd, showEmpty, onSaveMeal }) {
   const meals = showEmpty
     ? ['Breakfast', 'Lunch', 'Dinner', 'Snacks'].map((meal) => groups.find((group) => group.meal === meal) ?? { meal, entries: [] })
       .concat(groups.filter((group) => !['Breakfast', 'Lunch', 'Dinner', 'Snacks'].includes(group.meal)))
@@ -113,6 +113,8 @@ export function MealList({ groups, onOpen, onAdd, showEmpty }) {
                 + (kcal?.value == null ? 'calories not recorded' : `${number(kcal.value)} kcal${kcal.missing ? ' so far' : ''}`)
               : 'Nothing logged'}</T>
           </View>
+          {onSaveMeal && group.entries.length && group.meal !== 'Daily total'
+            ? <IconButton icon="bookmark-outline" label={`Save ${group.meal} as a meal`} onPress={() => onSaveMeal(group)} /> : null}
           {onAdd && group.meal !== 'Daily total'
             ? <IconButton icon="add" label={`Log food to ${group.meal}`} onPress={() => onAdd(group.meal)} filled tone={colors.accent} />
             : null}
@@ -146,6 +148,44 @@ export function Sheet({ visible, onClose, title, subtitle, children, footer }) {
       </View>
     </KeyboardAvoidingView>
   </Modal>;
+}
+
+// Name a meal and choose which of its foods to keep together.
+export function MealBuilder({ group, onClose, onSave }) {
+  const [name, setName] = useState('');
+  const [picked, setPicked] = useState({});
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!group) return;
+    setName(group.meal);
+    setPicked(Object.fromEntries(group.entries.map((entry) => [entry.id, true])));
+    setError('');
+  }, [group]);
+  if (!group) return null;
+  const chosen = group.entries.filter((entry) => picked[entry.id]);
+  const kcal = chosen.reduce((sum, entry) => sum + (entry.kcal ?? 0), 0);
+  return <Sheet visible onClose={onClose} title="Save as meal" subtitle={`${chosen.length} of ${group.entries.length} foods · ${number(kcal)} kcal`}
+    footer={<Button kind="primary" icon="bookmark" onPress={() => {
+      try { onSave(name, chosen); } catch (problem) { setError(problem.message); }
+    }} disabled={!chosen.length}>Save meal</Button>}>
+    <Field label="Meal name" value={name} onChangeText={setName} placeholder="Rice, chicken and eggs" autoCapitalize="sentences" />
+    <T variant="caption" weight="semibold">Foods in this meal</T>
+    <Card padded={false} style={styles.meal}>
+      {group.entries.map((entry, index) => <View key={entry.id}>
+        {index > 0 ? <View style={[styles.divider, styles.inset]} /> : null}
+        <Press role="checkbox" selected={Boolean(picked[entry.id])} label={entry.name}
+          onPress={() => setPicked((previous) => ({ ...previous, [entry.id]: !previous[entry.id] }))} style={styles.entry}>
+          <Ionicons name={picked[entry.id] ? 'checkbox' : 'square-outline'} size={22} color={picked[entry.id] ? colors.accent : colors.secondary} />
+          <View style={ui.grow}>
+            <T weight="semibold" numberOfLines={2}>{entry.name}</T>
+            <T variant="caption">{[entry.amount, entry.kcal == null ? null : number(entry.kcal) + ' kcal'].filter(Boolean).join(' · ')}</T>
+          </View>
+        </Press>
+      </View>)}
+    </Card>
+    {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
+    <T variant="caption">The meal keeps today's portions and values. Logging it later adds each food as its own entry.</T>
+  </Sheet>;
 }
 
 export function EntrySheet({ entry, favorite, onClose, onEdit, onRemove, onFavorite, onAgain }) {

@@ -7,7 +7,7 @@ import * as Haptics from 'expo-haptics';
 import { colors, radius, space } from './theme';
 import { Button, Card, Chip, Empty, Field, Notice, Press, Row, Segmented, T, styles as ui } from './ui';
 import { Sheet } from './components';
-import { filterFoods, mealOrder, reuseFood } from './foods';
+import { filterFoods, logMeal, mealOrder, mealTotals, reuseFood } from './foods';
 import { numberOrNull } from './diary';
 import { lookupBarcode, scaleProduct } from './barcode';
 import { searchGeneric, searchPackaged } from './foodSearch';
@@ -71,12 +71,29 @@ function ResultRow({ item, onPress }) {
   </Press>;
 }
 
-export default function LogFoodSheet({ visible, day, initialMeal, initialMode, initialFood, editing, recents, favorites, makeId, onClose, onSave }) {
+// A saved meal in the list: its name, what's in it and its calories.
+function MealRow({ saved, onPress }) {
+  const kcal = mealTotals(saved).kcal;
+  return <Press onPress={() => onPress(saved)} label={`${saved.name}, ${saved.items.length} foods`} hint="Choose the serving" style={styles.food}>
+    <View style={styles.mealBadge}><Ionicons name="restaurant-outline" size={18} color={colors.accent} /></View>
+    <View style={ui.grow}>
+      <T weight="semibold" numberOfLines={1}>{saved.name}</T>
+      <T variant="caption" numberOfLines={2}>{saved.items.map((item) => item.name).join(' · ')}</T>
+    </View>
+    {kcal.value == null ? <T variant="caption">— kcal</T>
+      : <T weight="semibold" style={styles.tabular}>{number(kcal.value)}<T variant="caption">{kcal.missing ? ' kcal+' : ' kcal'}</T></T>}
+    <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+  </Press>;
+}
+
+export default function LogFoodSheet({ visible, day, initialMeal, initialMode, initialFood, editing, recents, favorites, savedMeals = [],
+  makeId, onClose, onSave, onSaveMany, onDeleteMeal }) {
   const [mode, setMode] = useState('pick');
   const [meal, setMeal] = useState(initialMeal ?? 'Breakfast');
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('recent');
   const [food, setFood] = useState(null);
+  const [saved, setSaved] = useState(null);
   const [factor, setFactor] = useState(1);
   const [custom, setCustom] = useState('');
   const [barcode, setBarcode] = useState('');
@@ -189,6 +206,12 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   function save() {
     run(async () => {
       let entry;
+      if (mode === 'meal') {
+        if (!(amount > 0)) throw new Error('Enter a serving amount above zero.');
+        const done = await onSaveMany(logMeal(saved, { day, meal, factor: amount, makeId }), saved.name);
+        if (done) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        return;
+      }
       if (mode === 'serving') {
         if (!servingEntry) throw new Error('Enter a serving amount above zero.');
         entry = { ...servingEntry, id: makeId() };
@@ -214,7 +237,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   }
 
   const title = editing ? 'Edit food' : mode === 'scan' ? 'Scan barcode' : mode === 'manual' ? 'Add food manually'
-    : mode === 'serving' || mode === 'product' ? 'Choose serving' : 'Log food';
+    : mode === 'serving' || mode === 'product' ? 'Choose serving' : mode === 'meal' ? 'Log saved meal' : 'Log food';
   const canSave = mode !== 'pick' && !(mode === 'scan' && !product);
   const back = !editing && mode !== 'pick'
     ? <Button kind="ghost" icon="chevron-back" onPress={() => { setMode('pick'); setError(''); setProduct(null); }}>Back</Button> : null;
@@ -300,9 +323,17 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       </> : <>
       <Segmented label="Food list" value={tab} onChange={setTab} options={[
         { value: 'recent', label: 'Recent' },
-        { value: 'favorites', label: `Favorites${favorites.length ? ' · ' + favorites.length : ''}` },
+        { value: 'favorites', label: 'Favorites' },
+        { value: 'meals', label: `Meals${savedMeals.length ? ' · ' + savedMeals.length : ''}` },
       ]} />
-      {list.length ? <Card padded={false} style={styles.list}>
+      {tab === 'meals' ? (savedMeals.length ? <Card padded={false} style={styles.list}>
+        {savedMeals.map((item, index) => <View key={item.id}>
+          {index > 0 ? <View style={styles.divider} /> : null}
+          <MealRow saved={item} onPress={(picked) => { setSaved(picked); setFactor(1); setCustom(''); setMode('meal'); }} />
+        </View>)}
+      </Card> : <Empty icon="restaurant-outline" title="No saved meals yet"
+        body="In the Diary, tap the bookmark on any meal to save its foods as a meal you can log in one tap." />)
+      : list.length ? <Card padded={false} style={styles.list}>
         {list.map((item, index) => <View key={item.key}>
           {index > 0 ? <View style={styles.divider} /> : null}
           <FoodRow food={item} favorite={favoriteKeys.has(item.key)} onPress={(picked) => {
@@ -317,6 +348,36 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     </>}
 
     {mode === 'product' && productPortion}
+
+    {mode === 'meal' && saved && <>
+      <View>
+        <T variant="title">{saved.name}</T>
+        <T variant="caption">{saved.items.length} foods, each saved as its own entry</T>
+      </View>
+      <T variant="caption" weight="semibold">Servings</T>
+      <Row>
+        {factors.map((value) => <Chip key={value} selected={!custom.trim() && factor === value} label={`${value} servings`}
+          onPress={() => { setFactor(value); setCustom(''); }}>{factorLabel(value)}</Chip>)}
+      </Row>
+      <Field label="Other amount" value={custom} onChangeText={setCustom} keyboardType="decimal-pad" placeholder="e.g. 0.75" />
+      {amount > 0 ? <>
+        <Card padded={false} style={styles.list}>
+          {logMeal(saved, { day, meal, factor: amount, makeId: () => 'preview' }).map((item, index) => <View key={index}>
+            {index > 0 ? <View style={styles.divider} /> : null}
+            <Row style={styles.food}>
+              <View style={ui.grow}>
+                <T weight="semibold" numberOfLines={1}>{item.name}</T>
+                <T variant="caption">{item.amount || 'Serving not recorded'}</T>
+              </View>
+              <T style={styles.tabular}>{item.kcal == null ? '—' : number(item.kcal)}<T variant="caption"> kcal</T></T>
+            </Row>
+          </View>)}
+        </Card>
+        <Preview values={Object.fromEntries(Object.entries(mealTotals({ items: logMeal(saved, { day, meal, factor: amount, makeId: () => 'p' }) }))
+          .map(([key, total]) => [key, total.missing ? null : total.value]))} />
+      </> : <Notice tone={colors.danger}>Enter an amount above zero.</Notice>}
+      <Button kind="ghost" icon="trash-outline" onPress={() => onDeleteMeal(saved)}>Delete this saved meal</Button>
+    </>}
 
     {mode === 'serving' && food && <>
       <View>
@@ -384,6 +445,7 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ['tabular-nums'] },
   chips: { flexDirection: 'row', gap: space.sm, paddingHorizontal: 20 },
   section: { gap: space.sm },
+  mealBadge: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
   sectionTitle: { letterSpacing: 0.6 },
   sectionEmpty: { padding: space.md },
   chipScroller: { marginHorizontal: -20 },
