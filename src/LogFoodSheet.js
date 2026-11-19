@@ -378,7 +378,6 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
           onPress={() => { setFactor(value); setCustom(''); }}>{factorLabel(value)}</Chip>)}
       </Row>
       <Field label="Other amount" value={custom} onChangeText={setCustom} keyboardType="decimal-pad" placeholder="e.g. 0.75" />
-      {gramsIn(food.amount) ? <ScaleWeigh key={food.key} autoStart={weighNow} onUse={(weighed) => setCustom(String(Math.round(weighed / gramsIn(food.amount) * 1000) / 1000))} /> : null}
       {amount > 0 ? <>
         <Card padded={false} style={styles.list}>
           {logMeal(saved, { day, meal, factor: amount, makeId: () => 'preview' }).map((item, index) => <View key={index}>
@@ -409,6 +408,8 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
           onPress={() => { setFactor(value); setCustom(''); }}>{factorLabel(value)}</Chip>)}
       </Row>
       <Field label="Other amount" value={custom} onChangeText={setCustom} keyboardType="decimal-pad" placeholder="e.g. 0.75" />
+      {gramsIn(food.amount) ? <ScaleWeigh key={food.key} autoStart={weighNow}
+        onUse={(weighed) => setCustom(String(Math.round(weighed / gramsIn(food.amount) * 1000) / 1000))} /> : null}
       {servingEntry ? <>
         <T variant="caption">{servingEntry.amount ? 'Logs ' + servingEntry.amount : 'Logs ' + amount + ' servings'}</T>
         <Preview values={servingEntry} />
