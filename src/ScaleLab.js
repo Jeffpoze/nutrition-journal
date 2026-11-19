@@ -9,6 +9,7 @@ import { colors, radius, space } from './theme';
 import { Button, Notice, Row, T, styles as ui } from './ui';
 import { Sheet } from './components';
 import * as qn from './qnScale';
+import { readKitchen } from './kitchenScale';
 
 const toBase64 = (bytes) => btoa(String.fromCharCode(...bytes));
 
@@ -81,7 +82,10 @@ export function ScaleLab({ visible, onClose }) {
   // Qingniu handshake: answer the scale's hello and settings frames so it starts sending the weight.
   // The scale repeats a frame until it is answered, so each answer is sent at most once a second.
   async function answer(device, data) {
-    const result = qn.respond(qn.fromHex(data));
+    const bytes = qn.fromHex(data);
+    const food = bytes.length === 18 ? readKitchen(bytes) : null;
+    if (food) return setLive({ food: true, ...food });
+    const result = qn.respond(bytes);
     if (result.kind === 'measurement') setLive(result.reading);
     if (!result.replies.length) return;
     const now = Date.now();
@@ -147,8 +151,9 @@ export function ScaleLab({ visible, onClose }) {
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
     {state === 'listening' ? <Notice icon="radio-outline" tone={colors.accent}>Listening. Weigh something now, then again with a different weight.</Notice> : null}
     {live ? <View style={styles.live}>
-      <T variant="hero" style={styles.tabular}>{live.lb.toFixed(1)}</T>
-      <T variant="caption">{`lb · ${live.kg.toFixed(2)} kg · ${live.steady ? 'steady' : 'settling…'} · impedance ${live.impedance.join(' / ')} Ω`}</T>
+      <T variant="hero" style={styles.tabular}>{live.food ? live.grams.toFixed(1) : live.lb.toFixed(1)}</T>
+      <T variant="caption">{live.food ? `g · food scale · ${live.steady ? 'steady' : 'settling…'}`
+        : `lb · ${live.kg.toFixed(2)} kg · body scale${live.impedance.length ? ' · impedance ' + live.impedance.join(' / ') + ' Ω' : ''}`}</T>
     </View> : null}
     {list.map((device) => <View key={device.id} style={styles.device}>
       <Row>

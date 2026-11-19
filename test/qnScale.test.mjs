@@ -35,6 +35,14 @@ test('a measurement gives weight, the steady flag and impedances; bad checksums 
   assert.equal(qn.respond(qn.fromHex('100b151fae01021501e400fb')).kind, 'invalid');
 });
 
+test('the CS10E measurement packet gives its weight; food scale frames are never read as body weight', () => {
+  const first = qn.respond(qn.fromHex('101401023127100b6109f60c160aa60b5e09adeb'));
+  assert.equal(first.kind, 'measurement');
+  assert.deepEqual([first.reading.kg, first.reading.lb], [100.33, 221.2]);
+  assert.equal(qn.respond(qn.fromHex('10140af132097001d7018a0c230aa40c940b02b7')).kind, 'other', 'later packets carry impedances');
+  assert.equal(qn.respond(qn.fromHex('1012006c01020501f802fd7e1f0258020188')).kind, 'other');
+});
+
 test('the food scale streams tenths of a gram with a steady flag, and logged amounts give grams per serving', () => {
   const kitchen = require('../src/kitchenScale.js');
   assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020501f802fd7e1f0258020188')), { grams: 76.5, steady: true });

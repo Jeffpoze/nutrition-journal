@@ -37,11 +37,24 @@ function respond(bytes, date = new Date()) {
   const [opcode, , version] = bytes;
   if (opcode === 0x12) return { kind: 'hello', version, replies: [unitsFrame(version), timeFrame(date)] };
   if (opcode === 0x14) return { kind: 'accepted', version, replies: [syncFrame(version, date)] };
-  if (opcode === 0x10) return { kind: 'measurement', version, reading: readMeasurement(bytes), replies: [] };
+  if (opcode === 0x10) {
+    const reading = readMeasurement(bytes);
+    return reading ? { kind: 'measurement', version, reading, replies: [] } : { kind: 'other', opcode, version, replies: [] };
+  }
   return { kind: 'other', opcode, version, replies: [] };
 }
 
+// Three layouts share opcode 0x10, told apart by length:
+//   12 bytes — classic QN body scale: weight big-endian at 3–4
+//   20 bytes — 8-electrode CS10E, packet 1 (byte 2 = 0x01): weight little-endian at 4–5; later packets carry impedances
+//   18 bytes — QN-KS food scale (see kitchenScale.js), not a body weight at all
 function readMeasurement(bytes) {
+  if (bytes.length === 18) return null;
+  if (bytes.length === 20) {
+    if (bytes[2] !== 0x01) return null;
+    const kg = (bytes[4] | (bytes[5] << 8)) / 100;
+    return { kg, lb: Math.round(kg * KG_TO_LB * 10) / 10, steady: true, impedance: [], extra: bytes.slice(6, -1) };
+  }
   const kg = ((bytes[3] << 8) | bytes[4]) / 100;
   return {
     kg, lb: Math.round(kg * KG_TO_LB * 10) / 10,
