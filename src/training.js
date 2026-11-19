@@ -98,7 +98,47 @@ function weekCount(sessions, routine, day) {
   return { done: done.size, planned: routine.days.length };
 }
 
+// Every finished session of one exercise, newest first, with its heaviest set.
+function exerciseHistory(sessions, exerciseId) {
+  return sessions.filter((session) => session.finishedAt && session.exercises?.length)
+    .map((session) => ({ session, exercise: session.exercises.find((item) => item.id === exerciseId) }))
+    .filter(({ exercise }) => exercise?.done)
+    .map(({ session, exercise }) => {
+      const loaded = exercise.sets.filter((set) => set.resistance != null);
+      const best = loaded.length ? loaded.reduce((a, b) => (b.resistance > a.resistance || (b.resistance === a.resistance && b.reps > a.reps) ? b : a)) : null;
+      return { day: session.day, id: session.id, sets: exercise.sets, best };
+    })
+    .sort((a, b) => (a.day < b.day ? 1 : -1));
+}
+
+// A walk is a workout record with no checklist: duration, optional distance and notes.
+function makeWalk({ id, day, minutes, distance, unit = 'km', notes = '', startedAt }) {
+  const length = Number(String(minutes).replace(',', '.'));
+  if (!Number.isFinite(length) || length <= 0 || length > 24 * 60) throw new Error('Enter how many minutes you walked.');
+  const far = String(distance ?? '').trim() === '' ? null : Number(String(distance).replace(',', '.'));
+  if (far !== null && (!Number.isFinite(far) || far < 0 || far > 200)) throw new Error('Enter the distance or leave it blank.');
+  return { id, day, kind: 'walk', name: 'Walk', minutes: Math.round(length), distance: far, unit, notes: notes.trim(),
+    startedAt, finishedAt: startedAt, exercises: [] };
+}
+
+const walkText = (walk) => [`${walk.minutes} min`, walk.distance != null ? `${walk.distance} ${walk.unit}` : null].filter(Boolean).join(' · ');
+const isWalk = (session) => session.kind === 'walk';
+
+// Checks an edited routine and gives new exercises stable ids so history keeps lining up.
+function cleanRoutine(routine, makeId) {
+  const name = routine.name.trim();
+  if (!name) throw new Error('Give the routine a name.');
+  if (!routine.days.length) throw new Error('Pick at least one day.');
+  if (!/^\d{2}:\d{2}$/.test(routine.time)) throw new Error('Pick a time.');
+  const exercises = routine.exercises.map((exercise) => ({ ...exercise, name: exercise.name.trim(), reps: exercise.reps.trim(),
+    targets: (exercise.targets ?? '').trim() })).filter((exercise) => exercise.name);
+  if (!exercises.length) throw new Error('Add at least one exercise.');
+  return { ...routine, name, days: [...routine.days].sort(), exercises: exercises.map((exercise) => ({
+    ...exercise, id: exercise.id || makeId(exercise.name), equipment: exercise.equipment || 'Bowflex' })) };
+}
+
 module.exports = {
+  exerciseHistory, makeWalk, walkText, isWalk, cleanRoutine,
   defaultRoutine, isScheduled, nextScheduled, scheduleText, startSession, toggleDone, addSet, removeSet, progress,
   lastPerformance, setsText, weekCount, dayNames,
 };

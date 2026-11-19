@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,6 +7,9 @@ import { colors, gutter, radius, space } from './theme';
 import { Button, Card, Field, IconButton, Notice, Press, Progress, Row, T, styles as ui } from './ui';
 import { addSet, lastPerformance, progress, removeSet, setsText, toggleDone } from './training';
 import { shortDay } from './format';
+import { RestTimer } from './TrainingViews';
+
+const REST = 45;
 
 function elapsed(startedAt, now) {
   const seconds = Math.max(0, Math.floor((now - new Date(startedAt).getTime()) / 1000));
@@ -69,6 +72,17 @@ function ExerciseCard({ exercise, index, last, open, onOpen, onToggle, onAddSet,
 export default function WorkoutSheet({ session, history, onChange, onFinish, onDiscard, onClose }) {
   const [open, setOpen] = useState(null);
   const [now, setNow] = useState(Date.now());
+  // Rest countdown after each set or checked-off exercise. Kept as an end time so it survives re-renders.
+  const [rest, setRest] = useState(null);
+  const restLeft = rest ? Math.max(0, Math.ceil((rest.end - now) / 1000)) : null;
+  const buzzed = useRef(false);
+  useEffect(() => {
+    if (restLeft === 0 && !buzzed.current) {
+      buzzed.current = true;
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+    }
+  }, [restLeft]);
+  const startRest = () => { buzzed.current = false; setRest({ end: Date.now() + REST * 1000, total: REST }); setNow(Date.now()); };
   useEffect(() => {
     if (!session) return undefined;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -106,19 +120,22 @@ export default function WorkoutSheet({ session, history, onChange, onFinish, onD
             <T variant="caption">of {total} complete</T>
           </Row>
           <Progress value={done} goal={total} label={`${done} of ${total} exercises complete`} />
-          <T variant="caption">Tap a circle to check off an exercise, or open it to log sets. Rest 30–60 seconds between exercises.</T>
+          <T variant="caption">Tap a circle to check off an exercise, or open it to log sets. A 45-second rest timer starts after each set.</T>
         </View>
         {session.exercises.map((exercise, index) => <ExerciseCard key={exercise.id} exercise={exercise} index={index}
           open={open === exercise.id} onOpen={() => setOpen(open === exercise.id ? null : exercise.id)}
           last={lastPerformance(history, exercise.id, session.id)}
           onToggle={() => {
             Haptics.selectionAsync().catch(() => {});
+            if (!exercise.done) startRest();
             update(toggleDone(session, exercise.id));
           }}
-          onAddSet={(values) => update(addSet(session, exercise.id, values))}
+          onAddSet={(values) => { update(addSet(session, exercise.id, values)); startRest(); }}
           onRemoveSet={(position) => update(removeSet(session, exercise.id, position))} />)}
       </ScrollView>
       <View style={styles.footer}>
+        <RestTimer seconds={restLeft} total={rest?.total ?? REST} onSkip={() => setRest(null)}
+          onAdd={() => setRest((current) => current && { end: Math.max(current.end, Date.now()) + 15_000, total: current.total + 15 })} />
         <Button kind="primary" icon="checkmark-done" onPress={finish}>{done === total ? 'Finish workout' : `Finish workout · ${done}/${total}`}</Button>
       </View>
       </KeyboardAvoidingView>
@@ -147,5 +164,5 @@ const styles = StyleSheet.create({
   set: { minHeight: 44, paddingLeft: space.sm + 4, borderRadius: radius.control, backgroundColor: colors.elevated },
   setLabel: { width: 48 },
   setInputs: { alignItems: 'flex-end' },
-  footer: { paddingHorizontal: gutter, paddingTop: space.sm, paddingBottom: space.sm },
+  footer: { paddingHorizontal: gutter, paddingTop: space.sm, paddingBottom: space.sm, gap: space.sm },
 });

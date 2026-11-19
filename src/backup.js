@@ -1,6 +1,7 @@
 const { validDay, nutrients } = require('./diary');
 
 // 1: entries (v0.2.0). 2: favorites and settings. 3: workouts, doses and Apple Health samples (v0.3.0).
+// Drinks and day notes (v0.4.0) are optional lists, so format 3 still describes them.
 // Older formats still restore.
 const FORMAT = 3;
 // Sync state belongs to the phone that read Apple Health, so it never travels in a backup.
@@ -9,7 +10,7 @@ const sources = new Set(['manual', 'cronometer', 'summary']);
 const text = (value) => value === undefined || typeof value === 'string';
 
 function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString(), favorites = [], settings = {},
-  workouts = [], doses = [], health = [], meals = [] }) {
+  workouts = [], doses = [], health = [], meals = [], drinks = [], notes = [] }) {
   return JSON.stringify({
     app: 'nutrition-journal',
     format: FORMAT,
@@ -24,6 +25,8 @@ function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date
     doses,
     health,
     meals,
+    drinks,
+    notes,
   });
 }
 
@@ -57,12 +60,13 @@ function readBackup(source) {
   }
   const settings = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings) ? data.settings : {};
   const list = (name) => (Array.isArray(data[name]) ? data[name] : []);
-  for (const name of ['workouts', 'doses', 'health', 'meals']) {
+  for (const name of ['workouts', 'doses', 'health', 'meals', 'drinks', 'notes']) {
     if (list(name).some((item) => !item || typeof item.id !== 'string' || typeof item.day !== 'string')) {
       throw new Error(`This backup has unreadable ${name}. Nothing was restored.`);
     }
   }
-  return { ...data, favorites, settings, workouts: list('workouts'), doses: list('doses'), health: list('health'), meals: list('meals') };
+  return { ...data, favorites, settings, workouts: list('workouts'), doses: list('doses'), health: list('health'), meals: list('meals'),
+    drinks: list('drinks'), notes: list('notes') };
 }
 
 // Restore merges into the diary and never deletes anything local:
@@ -106,7 +110,7 @@ function restorePlan(backup, existing) {
 }
 
 // Favorites missing here are added. Settings fill in only what this phone hasn't set.
-function restoreExtras(backup, { favorites, settings, workouts = [], doses = [], meals = [] }) {
+function restoreExtras(backup, { favorites, settings, workouts = [], doses = [], meals = [], drinks = [], notes = [] }) {
   const known = new Set(favorites.map((food) => food.key));
   const ids = (items) => new Set(items.map((item) => item.id));
   const workoutIds = ids(workouts);
@@ -117,6 +121,8 @@ function restoreExtras(backup, { favorites, settings, workouts = [], doses = [],
     workouts: backup.workouts.filter((item) => !workoutIds.has(item.id)),
     doses: backup.doses.filter((item) => !doseIds.has(item.id)),
     meals: (backup.meals ?? []).filter((item) => !ids(meals).has(item.id)),
+    drinks: (backup.drinks ?? []).filter((item) => !ids(drinks).has(item.id)),
+    notes: (backup.notes ?? []).filter((item) => !ids(notes).has(item.id)),
     health: backup.health,
     settings: Object.fromEntries(Object.entries(backup.settings).filter(([key]) => !(key in settings))),
   };

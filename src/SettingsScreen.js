@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Keyboard, StyleSheet, View } from 'react-native';
+import { Image, Keyboard, StyleSheet, Switch, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, space } from './theme';
 import { Button, Card, Chip, Field, Notice, Press, Row, T, styles as ui } from './ui';
@@ -7,6 +7,8 @@ import { Screen } from './screens';
 import { Sheet } from './components';
 import { readGoals } from './foods';
 import { labels, units } from './format';
+import { scheduleText } from './training';
+import { scheduleText as doseScheduleText } from './doses';
 
 function SettingRow({ icon, title, body, onPress, disabled }) {
   return <Press onPress={onPress} disabled={disabled} label={title} hint={body} style={styles.settingRow}>
@@ -54,7 +56,29 @@ function BodyGoals({ value, onSave }) {
   </Card>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync }) {
+// Reminders ring only on this phone, so you can pick which phone nags you.
+export function RemindersCard({ choices, routine, doseSchedule, onChange }) {
+  const rows = [
+    { kind: 'workout', icon: 'barbell-outline', title: 'Workout reminders', body: `${routine.name}: ${scheduleText(routine)}` },
+    { kind: 'dose', icon: 'medical-outline', title: 'Dose reminder', body: doseSchedule ? doseScheduleText(doseSchedule) : 'Set a weekly schedule on Progress › Medication first', disabled: !doseSchedule },
+  ];
+  return <Card padded={false}>
+    {rows.map((row, index) => <View key={row.kind}>
+      {index ? <View style={styles.divider} /> : null}
+      <Row style={styles.reminder}>
+        <Ionicons name={row.icon} size={22} color={colors.accent} />
+        <View style={ui.grow}>
+          <T weight="semibold">{row.title}</T>
+          <T variant="caption">{row.body}</T>
+        </View>
+        <Switch value={Boolean(choices[row.kind])} disabled={row.disabled} onValueChange={(on) => onChange(row.kind, on)}
+          trackColor={{ true: colors.accent, false: colors.border }} thumbColor="#FFFFFF" accessibilityLabel={row.title} />
+      </Row>
+    </View>)}
+  </Card>;
+}
+
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, reminders, imported = 0 }) {
   const [draft, setDraft] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -91,8 +115,14 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
     <BodyGoals value={bodyGoals} onSave={onSaveBodyGoals} />
     <T variant="caption" weight="semibold" style={styles.section}>YOUR DATA</T>
     <Card padded={false}>
-      <SettingRow icon="cloud-download-outline" title="Import from Cronometer"
-        body="Servings or Daily Nutrition CSV. Review overlaps before anything is saved." onPress={onImport} disabled={busy} />
+      {imported ? <View style={styles.moved}>
+        <Notice icon="checkmark-circle-outline" tone={colors.accent}>
+          {`${imported.toLocaleString()} entries came over from Cronometer. If your history looks complete, the move is done: log new food here, and you can cancel Cronometer whenever you like. Importing again never duplicates entries.`}
+        </Notice>
+      </View> : null}
+      <SettingRow icon="cloud-download-outline" title={imported ? 'Import more from Cronometer' : 'Move from Cronometer'}
+        body={imported ? 'Only for anything still missing. Overlaps are shown before saving.' : 'One-time move: export Servings or Daily Nutrition as CSV in Cronometer, then pick the file. Review overlaps before anything is saved.'}
+        onPress={onImport} disabled={busy} />
       <View style={styles.divider} />
       <SettingRow icon="save-outline" title="Save backup"
         body="Phone backups don't include this diary. Save the file to Files or Drive." onPress={onBackup} disabled={busy} />
@@ -100,6 +130,8 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
       <SettingRow icon="refresh-outline" title="Restore backup"
         body="Merges a backup into this diary. Nothing here is deleted except entries removed in the backup." onPress={onRestore} disabled={busy} />
     </Card>
+    <T variant="caption" weight="semibold" style={styles.section}>REMINDERS ON THIS PHONE</T>
+    {reminders}
     <T variant="caption" weight="semibold" style={styles.section}>CONNECTIONS</T>
     {sync}
     {health}
@@ -159,6 +191,8 @@ const styles = StyleSheet.create({
   settingRow: { minHeight: 64, paddingHorizontal: space.md, paddingVertical: space.sm + 4, flexDirection: 'row',
     alignItems: 'center', gap: space.md },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 54 },
+  moved: { padding: space.md, paddingBottom: 0 },
+  reminder: { paddingHorizontal: space.md, paddingVertical: space.sm + 4, minHeight: 64 },
   about: { alignItems: 'center', gap: space.sm, paddingVertical: space.md },
   wordmark: { width: 200, height: 67, opacity: 0.9 },
   stats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },

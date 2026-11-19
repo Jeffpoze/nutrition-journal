@@ -3,7 +3,7 @@
 // are not uploaded again.
 const { syncedSettings } = require('./storage');
 
-const recordTables = { workout: 'workouts', dose: 'doses', meal: 'meals' };
+const recordTables = { workout: 'workouts', dose: 'doses', meal: 'meals', drink: 'drinks', note: 'notes' };
 
 async function stamp(db, kind, id) {
   return db.getFirstAsync('SELECT updated, pending FROM sync_changes WHERE kind = ? AND id = ?', kind, id);

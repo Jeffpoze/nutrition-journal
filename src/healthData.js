@@ -50,7 +50,13 @@ function scaleSources(weights) {
 }
 
 function weightSeries(records) {
-  const weights = records.filter((record) => record.type === 'weight');
+  return metricSeries(records, 'weight');
+}
+
+// One value per day for any body measurement (weight, body fat, lean mass) with a 7-day trend.
+// Like weight, each day prefers the earliest reading from the main measuring source.
+function metricSeries(records, type) {
+  const weights = records.filter((record) => record.type === type);
   const scales = scaleSources(weights);
   const byDay = new Map();
   for (const record of weights) {
@@ -68,8 +74,41 @@ function weightSeries(records) {
     const trend = window.reduce((sum, other) => sum + byDay.get(other).value, 0) / window.length;
     const reading = byDay.get(day);
     return { day, value: reading.value, trend: Math.round(trend * 10) / 10, readings: records.filter((record) =>
-      record.type === 'weight' && record.day === day).length, source: reading.source, start: reading.start };
+      record.type === type && record.day === day).length, source: reading.source, start: reading.start };
   });
+}
+
+// Fat mass isn't its own Apple Health type; it is weight × body fat from the same weigh-in (within 10 minutes).
+function withFatMass(records) {
+  const weights = records.filter((record) => record.type === 'weight');
+  const fatMass = [];
+  for (const fat of records) {
+    if (fat.type !== 'bodyFat') continue;
+    const at = new Date(fat.start).getTime();
+    let best = null;
+    for (const weight of weights) {
+      const gap = Math.abs(new Date(weight.start).getTime() - at);
+      if (gap <= 10 * 60_000 && (!best || gap < best.gap)) best = { weight, gap };
+    }
+    if (best) fatMass.push({ ...fat, id: fat.id + ':fatMass', type: 'fatMass', unit: 'lb',
+      value: Math.round(best.weight.value * fat.value) / 100 });
+  }
+  return [...records, ...fatMass];
+}
+
+// Every weigh-in, newest first, with the body fat and lean mass recorded at the same time.
+function weighIns(records, { from = '0000', to = '9999' } = {}) {
+  const near = (type, at) => records.find((record) => record.type === type
+    && Math.abs(new Date(record.start).getTime() - at) <= 10 * 60_000);
+  return records.filter((record) => record.type === 'weight' && record.day >= from && record.day <= to)
+    .sort((a, b) => (a.start < b.start ? 1 : -1))
+    .map((record) => {
+      const at = new Date(record.start).getTime();
+      const fat = near('bodyFat', at);
+      const lean = near('leanMass', at);
+      return { ...record, bodyFat: fat?.value ?? null, leanMass: lean?.value ?? null,
+        fatMass: fat ? Math.round(record.value * fat.value) / 100 : null };
+    });
 }
 
 // Cumulative types (steps) are often written by several apps for the same walk (iPhone, ring, watch).
@@ -115,4 +154,4 @@ function weightGoal(series, goal) {
   return { current: last.trend, remaining: Math.round((last.trend - goal.weight) * 10) / 10, target: goal.weight, by: goal.date ?? null };
 }
 
-module.exports = { scaleSources, healthTypes, toRecord, sources, weightSeries, dailyTotals, sleepByNight, latest, weightGoal, localDay };
+module.exports = { metricSeries, withFatMass, weighIns, scaleSources, healthTypes, toRecord, sources, weightSeries, dailyTotals, sleepByNight, latest, weightGoal, localDay };

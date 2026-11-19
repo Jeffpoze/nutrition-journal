@@ -95,7 +95,7 @@ function EntryRow({ entry, onOpen }) {
 }
 
 // Meal groups. `showEmpty` lists the usual meals with an add button even when nothing is logged.
-export function MealList({ groups, onOpen, onAdd, showEmpty, onSaveMeal }) {
+export function MealList({ groups, onOpen, onAdd, showEmpty, onSaveMeal, onMealMenu }) {
   const meals = showEmpty
     ? ['Breakfast', 'Lunch', 'Dinner', 'Snacks'].map((meal) => groups.find((group) => group.meal === meal) ?? { meal, entries: [] })
       .concat(groups.filter((group) => !['Breakfast', 'Lunch', 'Dinner', 'Snacks'].includes(group.meal)))
@@ -113,8 +113,10 @@ export function MealList({ groups, onOpen, onAdd, showEmpty, onSaveMeal }) {
                 + (kcal?.value == null ? 'calories not recorded' : `${number(kcal.value)} kcal${kcal.missing ? ' so far' : ''}`)
               : 'Nothing logged'}</T>
           </View>
-          {onSaveMeal && group.entries.length && group.meal !== 'Daily total'
-            ? <IconButton icon="bookmark-outline" label={`Save ${group.meal} as a meal`} onPress={() => onSaveMeal(group)} /> : null}
+          {onMealMenu && group.entries.length && group.meal !== 'Daily total'
+            ? <IconButton icon="ellipsis-horizontal" label={`${group.meal} options: save, copy, move or remove`} onPress={() => onMealMenu(group)} />
+            : onSaveMeal && group.entries.length && group.meal !== 'Daily total'
+              ? <IconButton icon="bookmark-outline" label={`Save ${group.meal} as a meal`} onPress={() => onSaveMeal(group)} /> : null}
           {onAdd && group.meal !== 'Daily total'
             ? <IconButton icon="add" label={`Log food to ${group.meal}`} onPress={() => onAdd(group.meal)} filled tone={colors.accent} />
             : null}

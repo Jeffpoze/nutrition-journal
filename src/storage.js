@@ -61,19 +61,33 @@ const migrations = [
      PRIMARY KEY (kind, id)
    );
    CREATE INDEX IF NOT EXISTS sync_changes_pending ON sync_changes(pending);`,
+  // 7 (v0.4.0): water logged in the app (glasses, coffee) and a note per day. Same record shape as workouts.
+  `CREATE TABLE IF NOT EXISTS drinks (
+     id TEXT PRIMARY KEY NOT NULL,
+     day TEXT NOT NULL,
+     hidden INTEGER NOT NULL DEFAULT 0,
+     payload TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS drinks_day ON drinks(day);
+   CREATE TABLE IF NOT EXISTS notes (
+     id TEXT PRIMARY KEY NOT NULL,
+     day TEXT NOT NULL,
+     hidden INTEGER NOT NULL DEFAULT 0,
+     payload TEXT NOT NULL
+   );`,
 ];
 
 // Records the latest local change to a record so sync can upload it. Stamps only move forward.
-const syncedSettings = new Set(['goals', 'bodyGoals', 'routine']);
+const syncedSettings = new Set(['goals', 'bodyGoals', 'routine', 'doseSchedule']);
 async function touch(db, kind, id) {
   await db.runAsync(`INSERT INTO sync_changes (kind, id, updated, pending) VALUES (?, ?, ?, 1)
     ON CONFLICT(kind, id) DO UPDATE SET updated = MAX(excluded.updated, sync_changes.updated + 1), pending = 1`,
   kind, String(id), Date.now());
 }
-const recordKind = { workouts: 'workout', doses: 'dose', meals: 'meal' };
+const recordKind = { workouts: 'workout', doses: 'dose', meals: 'meal', drinks: 'drink', notes: 'note' };
 
 // Workouts and doses share one shape: a JSON payload per id, newest first, removal as a marker.
-const recordTypes = new Set(['workouts', 'doses', 'meals']);
+const recordTypes = new Set(Object.keys(recordKind));
 function table(name) {
   if (!recordTypes.has(name)) throw new Error('Unknown record type: ' + name);
   return name;

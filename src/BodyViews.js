@@ -1,13 +1,15 @@
 // Weight, water, sleep, steps and medication views. Values come from Apple Health or the dose log.
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, space } from './theme';
-import { Button, Card, Chip, Field, Notice, Press, Row, T, styles as ui } from './ui';
+import { Button, Card, Chip, Field, Notice, Press, Row, Segmented, T, styles as ui } from './ui';
 import { Sheet } from './components';
 import { WeightChart } from './charts';
-import { dailyTotals, latest, scaleSources, sleepByNight, weightGoal, weightSeries } from './healthData';
+import { TimeField } from './TrainingViews';
+import { doseStatus, scheduleText } from './doses';
+import { dailyTotals, latest, metricSeries, scaleSources, sleepByNight, weighIns, weightGoal, weightSeries, withFatMass } from './healthData';
 import { number, shortDay } from './format';
 
 const hours = (minutes) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
@@ -78,10 +80,11 @@ function shiftBack(day, count) {
 }
 
 // Progress: weight trend with the selection rule visible, goal distance, and recent raw weigh-ins.
-export function WeightCard({ records, goal, range, today }) {
+export function WeightCard({ records, goal, range }) {
+  const [listing, setListing] = useState(false);
   const series = weightSeries(records);
-  const from = shiftBack(today, range - 1);
-  const points = series.filter((point) => point.day >= from);
+  const points = series.filter((point) => point.day >= range.from && point.day <= range.to);
+  const inRange = records.filter((record) => record.type === 'weight' && record.day >= range.from && record.day <= range.to).length;
   const last = series[series.length - 1];
   const start = points[0];
   const progress = weightGoal(series, goal);
@@ -114,11 +117,82 @@ export function WeightCard({ records, goal, range, today }) {
         <T variant="caption">{point.readings > 1 ? `${point.readings} readings · ` : ''}{point.source}</T>
         <T weight="semibold" style={styles.tabular}>{point.value.toFixed(1)} lb</T>
       </Row>)}
+      <Button icon="list-outline" onPress={() => setListing(true)} disabled={!inRange}>{`Every weigh-in in this range (${number(inRange)})`}</Button>
     </> : <T variant="caption">Connect Apple Health in Settings to bring in weigh-ins from your scale.</T>}
+    <WeighInsSheet visible={listing} records={records} range={range} onClose={() => setListing(false)} />
   </Card>;
 }
 
-export function DosesCard({ doses, onLogDose }) {
+const clock = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+// Every reading, morning and evening, grouped by day, with body fat and lean mass from the same weigh-in.
+function WeighInsSheet({ visible, records, range, onClose }) {
+  const [shown, setShown] = useState(60);
+  if (!visible) return null;
+  const all = weighIns(records, range);
+  const chosen = new Set(weightSeries(records).map((point) => point.start));
+  const days = [];
+  for (const reading of all.slice(0, shown)) {
+    if (days[days.length - 1]?.day !== reading.day) days.push({ day: reading.day, readings: [] });
+    days[days.length - 1].readings.push(reading);
+  }
+  return <Sheet visible onClose={onClose} title="Every weigh-in" subtitle={`${shortDay(range.from)} – ${shortDay(range.to)} · ${number(all.length)} readings`}
+    footer={<Button kind="primary" onPress={onClose}>Done</Button>}>
+    {days.map(({ day, readings }) => <View key={day} style={styles.weighDay}>
+      <T variant="caption" weight="semibold">{shortDay(day)}</T>
+      {readings.map((reading) => <Row key={reading.id} style={styles.reading}>
+        <View style={ui.grow}>
+          <T>{clock(reading.start)}{readings.length > 1 && chosen.has(reading.start) ? ' · used for the day' : ''}</T>
+          <T variant="caption">{[reading.source, reading.bodyFat != null ? `${reading.bodyFat.toFixed(1)} % fat` : null,
+            reading.fatMass != null ? `${reading.fatMass.toFixed(1)} lb fat` : null,
+            reading.leanMass != null ? `${reading.leanMass.toFixed(1)} lb lean` : null].filter(Boolean).join(' · ')}</T>
+        </View>
+        <T weight="semibold" style={styles.tabular}>{reading.value.toFixed(1)} lb</T>
+      </Row>)}
+    </View>)}
+    {all.length > shown ? <Button onPress={() => setShown(shown + 60)}>Show more</Button> : null}
+  </Sheet>;
+}
+
+const compositionTypes = [
+  { value: 'bodyFat', label: 'Body fat', unit: '%' },
+  { value: 'fatMass', label: 'Fat mass', unit: 'lb' },
+  { value: 'leanMass', label: 'Lean mass', unit: 'lb' },
+];
+
+// Body fat %, fat mass (weight × body fat) and lean mass over the selected range.
+export function BodyCompositionCard({ records, range }) {
+  const [type, setType] = useState('bodyFat');
+  const all = useMemo(() => withFatMass(records), [records]);
+  const available = compositionTypes.filter((option) => all.some((record) => record.type === option.value));
+  if (!available.length) return null;
+  const current = available.find((option) => option.value === type) ?? available[0];
+  const series = metricSeries(all, current.value);
+  const points = series.filter((point) => point.day >= range.from && point.day <= range.to);
+  const last = series[series.length - 1];
+  const first = points[0];
+  return <Card>
+    <Row>
+      <Ionicons name="body-outline" size={22} color={colors.accent} />
+      <View style={ui.grow}>
+        <T weight="semibold">Body composition</T>
+        <T variant="caption">{last ? `Latest ${current.label.toLowerCase()} ${last.value.toFixed(1)} ${current.unit} · ${shortDay(last.day)}` : 'No readings yet'}</T>
+      </View>
+    </Row>
+    <Segmented label="Measurement" value={current.value} onChange={setType} options={available} />
+    {last ? <Row style={styles.baseline}>
+      <T variant="hero">{last.trend.toFixed(1)}</T>
+      <T variant="caption">{current.unit} trend{first && first.day !== last.day ? ` · ${signedUnit(last.trend - first.trend, current.unit)} since ${shortDay(first.day)}` : ''}</T>
+    </Row> : null}
+    <WeightChart points={points} unit={current.unit} reading="reading" what={current.label} />
+    <T variant="caption">From your scale through Apple Health. Fat mass is weight × body fat from the same weigh-in. Apple Health has no type for skeletal muscle or visceral fat, so those stay in the Arboleaf app.</T>
+  </Card>;
+}
+
+const signedUnit = (value, unit) => `${value > 0 ? '+' : value < 0 ? '−' : '±'}${Math.abs(value).toFixed(1)} ${unit}`;
+
+export function DosesCard({ doses, schedule, onLogDose, onTaken, onSchedule }) {
+  const status = doseStatus(schedule, doses);
   return <Card>
     <Row>
       <Ionicons name="medical-outline" size={22} color={colors.accent} />
@@ -128,6 +202,17 @@ export function DosesCard({ doses, onLogDose }) {
       </View>
       <Button compact icon="add" onPress={onLogDose}>Log dose</Button>
     </Row>
+    {schedule ? <Press onPress={onSchedule} label="Edit the dose schedule" style={styles.schedule}>
+      <Ionicons name="calendar-outline" size={18} color={colors.secondary} />
+      <View style={ui.grow}>
+        <T>{scheduleText(schedule)}</T>
+        <T variant="caption">{status.needsLog ? `Due ${when(status.due.toISOString())} · not logged yet` : status.logged || status.upcomingDone
+          ? `This week's is logged · next ${when((status.upcomingDone ? new Date(status.next.getTime() + 7 * 86_400_000) : status.next).toISOString())}`
+          : `Next ${when(status.next.toISOString())}`}</T>
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
+    </Press> : <Button kind="ghost" icon="calendar-outline" onPress={onSchedule}>Set a weekly schedule</Button>}
+    {status?.needsLog ? <Button kind="primary" icon="checkmark" onPress={() => onTaken(schedule)}>{`Taken now · ${schedule.medication}${schedule.dose ? ' ' + schedule.dose : ''}`}</Button> : null}
     {doses.slice(0, 6).map((dose) => <Row key={dose.id} style={styles.reading}>
       <View style={ui.grow}>
         <T>{dose.medication}{dose.dose ? ' · ' + dose.dose : ''}</T>
@@ -138,6 +223,39 @@ export function DosesCard({ doses, onLogDose }) {
 }
 
 const sites = ['Abdomen', 'Thigh', 'Upper arm', 'Other'];
+
+// The schedule you follow with your prescriber, so the app can remind you and log it in one tap.
+export function DoseScheduleSheet({ visible, schedule, last, onClose, onSave, onRemove }) {
+  const [medication, setMedication] = useState('');
+  const [dose, setDose] = useState('');
+  const [weekday, setWeekday] = useState(4);
+  const [time, setTime] = useState('18:00');
+  const [error, setError] = useState('');
+  React.useEffect(() => {
+    if (!visible) return;
+    setMedication(schedule?.medication ?? last?.medication ?? '');
+    setDose(schedule?.dose ?? last?.dose ?? '');
+    setWeekday(schedule?.weekday ?? (last ? new Date(last.takenAt).getDay() : 4));
+    setTime(schedule?.time ?? '18:00');
+    setError('');
+  }, [visible]);
+  function save() {
+    if (!medication.trim()) return setError('Enter the medication name.');
+    onSave({ medication: medication.trim(), dose: dose.trim(), weekday, time });
+  }
+  return <Sheet visible={visible} onClose={onClose} title="Weekly schedule" subtitle="The schedule from your prescriber"
+    footer={<Button kind="primary" icon="checkmark" onPress={save}>Save schedule</Button>}>
+    <Field label="Medication" value={medication} onChangeText={setMedication} autoCapitalize="words" />
+    <Field label="Dose" value={dose} onChangeText={setDose} placeholder="As prescribed" />
+    <T variant="caption" weight="semibold">Day</T>
+    <Row style={styles.wrap}>{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((name, day) =>
+      <Chip key={name} selected={weekday === day} onPress={() => setWeekday(day)}>{name}</Chip>)}</Row>
+    <TimeField label="Time" value={time} onChange={setTime} />
+    {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
+    <T variant="caption">Used for the reminder and the one-tap "Taken" button. Change it only as your prescriber directs.</T>
+    {schedule ? <Button kind="ghost" icon="trash-outline" onPress={onRemove}>Remove schedule</Button> : null}
+  </Sheet>;
+}
 
 // A simple dose log. It records what was taken; it never suggests doses or timing.
 export function DoseSheet({ visible, last, onClose, onSave }) {
@@ -234,6 +352,8 @@ const styles = StyleSheet.create({
   baseline: { alignItems: 'baseline' },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.md },
   metric: { width: '50%', gap: 2, paddingRight: space.sm },
+  weighDay: { gap: 2 },
+  schedule: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 52 },
   doseRow: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: space.sm + 4 },
   connect: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md + 4, borderRadius: 20, backgroundColor: colors.surface },
   axis: { marginTop: 4 },

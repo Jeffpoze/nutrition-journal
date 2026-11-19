@@ -2,21 +2,25 @@
   "expo": {
     "name": "Nutrition Journal",
     "slug": "nutrition-journal",
-    "version": "0.3.1",
+    "version": "0.4.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "backgroundColor": "#111B16",
     "userInterfaceStyle": "dark",
     "ios": {
       "bundleIdentifier": "com.jeffpoze.nutritionjournal",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "CFBundleDisplayName": "NutriJournal"
+      }
     },
     "android": {
       "package": "com.jeffpoze.nutritionjournal",
       "versionCode": 5,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0E1A16"
+        "backgroundColor": "#0E1A16",
+        "monochromeImage": "./assets/monochrome-icon.png"
       },
       "allowBackup": false
     },
@@ -47,6 +51,21 @@
           "android": {
             "extraProguardRules": "# WorkManager (background sync) creates its Room database by reflection; keep the generated classes.\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.** { *; }\n-keep class androidx.work.** { *; }"
           }
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "resizeMode": "contain",
+          "backgroundColor": "#0E1A16"
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#C6F78C"
         }
       ]
     ],

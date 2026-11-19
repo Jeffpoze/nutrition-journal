@@ -70,7 +70,7 @@ export function Bar({ value, goal, color, label }) {
 const length = (points) => points.slice(1).reduce((sum, [x, y], index) => sum + Math.hypot(x - points[index][0], y - points[index][1]), 0);
 
 // Weight over time: dots for daily weigh-ins, a line for the trend. Drag to read any day.
-export function WeightChart({ points, goal, height = 168 }) {
+export function WeightChart({ points, goal, height = 168, unit = 'lb', reading = 'weigh-in', what = 'Weight' }) {
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState(null);
   const draw = useAnimated(1, 1000);
@@ -114,17 +114,17 @@ export function WeightChart({ points, goal, height = 168 }) {
     });
   }
 
-  if (points.length < 2) return <T variant="caption">The chart appears after two days of weigh-ins.</T>;
+  if (points.length < 2) return <T variant="caption">The chart appears after two days of readings.</T>;
   const selected = active != null ? points[active] : null;
   return <View>
     <View style={styles.tooltip}>
       {selected ? <T variant="caption" style={styles.tabular}>
         <T variant="caption" weight="semibold" color={colors.text}>{shortDay(selected.day)}</T>
-        {`  weigh-in ${selected.value.toFixed(1)} lb · trend ${selected.trend.toFixed(1)} lb · ${selected.source}`}
+        {`  ${reading} ${selected.value.toFixed(1)} ${unit} · trend ${selected.trend.toFixed(1)} ${unit} · ${selected.source}`}
       </T> : <T variant="caption">Drag across the chart to read any day.</T>}
     </View>
     <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} {...responder.panHandlers} accessibilityRole="adjustable"
-      accessibilityLabel={`Weight chart, ${points.length} days, latest trend ${points[points.length - 1].trend.toFixed(1)} pounds`}
+      accessibilityLabel={`${what} chart, ${points.length} days, latest trend ${points[points.length - 1].trend.toFixed(1)} ${unit}`}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(event) => setActive((index) => Math.max(0, Math.min(points.length - 1,
         (index ?? points.length - 1) + (event.nativeEvent.actionName === 'increment' ? 1 : -1))))}>
@@ -145,7 +145,7 @@ export function WeightChart({ points, goal, height = 168 }) {
     </View>
     {layout ? <Row style={styles.axis}>
       <T variant="caption">{shortDay(points[0].day)}</T>
-      <T variant="caption" style={[ui.grow, ui.center]}>{layout.min}–{layout.max} lb{goal != null && !layout.goalInside ? ` · goal ${goal} lb ${goal < layout.min ? 'below' : 'above'}` : ''}</T>
+      <T variant="caption" style={[ui.grow, ui.center]}>{layout.min}–{layout.max} {unit}{goal != null && !layout.goalInside ? ` · goal ${goal} ${unit} ${goal < layout.min ? 'below' : 'above'}` : ''}</T>
       <T variant="caption">{shortDay(points[points.length - 1].day)}</T>
     </Row> : null}
   </View>;

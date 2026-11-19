@@ -82,6 +82,58 @@ function reuseFood(food, { id, day, meal, factor = 1 }) {
   return entry;
 }
 
+// Search words to try for a logged food name, from most to least specific.
+function relaxedQueries(name) {
+  const parts = name.split(/[,(]/).map((part) => part.replace(/[)]/g, '').trim()).filter(Boolean);
+  const words = (parts[0] ?? '').split(/\s+/).filter((word) => word.length > 2);
+  return [...new Set([name, parts.slice(0, 2).join(' '), parts[0], words.slice(-2).join(' '), words.slice(0, 2).join(' '), ...words])]
+    .filter((query) => query && query.trim().length > 2);
+}
+
+// Fills the missing macros of a food that has calories, from a reference food scaled to the same calories.
+// Only blanks are filled; anything recorded stays. The entry notes which values are estimates and from what.
+function estimateMacros(entry, reference) {
+  const per100 = reference.per100g ?? {};
+  if (!(entry.kcal > 0) || !(per100.kcal > 0)) return null;
+  const ratio = entry.kcal / per100.kcal;
+  const filled = {};
+  for (const key of ['protein', 'carbs', 'fat', 'fiber']) {
+    if (entry[key] == null && per100[key] != null) filled[key] = round1(per100[key] * ratio);
+  }
+  if (!Object.keys(filled).length) return null;
+  return { ...entry, ...filled, estimated: { from: reference.name, keys: Object.keys(filled) } };
+}
+
+// Foods logged with calories but without protein, carbs or fat, grouped by name.
+function missingMacros(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    if (entry.hidden || entry.source === 'summary' || !(entry.kcal > 0)) continue;
+    if (entry.protein != null && entry.carbs != null && entry.fat != null) continue;
+    const key = entry.name.trim().toLowerCase();
+    const group = groups.get(key) ?? { name: entry.name, entries: [] };
+    group.entries.push(entry);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.entries.length - a.entries.length);
+}
+
+// Earliest and latest logged time for a day, from entries with a clock time.
+function eatingWindow(entries) {
+  const times = entries.filter((entry) => !entry.hidden && /^\d{1,2}:\d{2}/.test(entry.time ?? '')).map((entry) => entry.time.slice(0, 5).padStart(5, '0')).sort();
+  if (!times.length) return null;
+  const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+  return { first: times[0], last: times[times.length - 1], hours: Math.round((minutes(times[times.length - 1]) - minutes(times[0])) / 6) / 10, count: times.length };
+}
+
+// Your own foods with the most protein per calorie, for "protein still to go" suggestions.
+function proteinPicks(foods, { limit = 3, minProtein = 10 } = {}) {
+  return foods.filter((food) => food.protein >= minProtein && food.kcal > 0)
+    .map((food) => ({ ...food, density: food.protein / food.kcal * 100 }))
+    .sort((a, b) => b.density - a.density)
+    .slice(0, limit);
+}
+
 // Copies a day's foods to another date. Daily totals are skipped: they describe a whole date.
 function copyDay(entries, { day, makeId }) {
   return entries
@@ -141,6 +193,13 @@ function lastDays(endDay, count) {
   });
 }
 
+// Every day from `from` to `to`, inclusive.
+function daysBetween(from, to) {
+  const days = [];
+  for (let day = from; day <= to && days.length < 3660; day = shiftDay(day, 1)) days.push(day);
+  return days;
+}
+
 function shiftDay(day, delta) {
   const date = new Date(day + 'T12:00:00Z');
   date.setUTCDate(date.getUTCDate() + delta);
@@ -167,5 +226,5 @@ function readGoals(values) {
 
 module.exports = {
   mealOrder, dayTotals, groupByMeal, foodKey, toFood, recentFoods, scaleAmount, reuseFood, copyDay,
-  filterFoods, makeMeal, logMeal, mealTotals, rangeSummary, lastDays, shiftDay, weekOf, readGoals,
+  filterFoods, makeMeal, logMeal, mealTotals, proteinPicks, relaxedQueries, estimateMacros, missingMacros, eatingWindow, rangeSummary, lastDays, daysBetween, shiftDay, weekOf, readGoals,
 };

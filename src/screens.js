@@ -3,11 +3,12 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 're
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, gutter, radius, space } from './theme';
-import { Button, Card, Empty, IconButton, Notice, Press, Progress, Row, Segmented, T, styles as ui } from './ui';
+import { RangePicker } from './DateField';
+import { Button, Card, Empty, IconButton, Notice, Press, Progress, Row, T, styles as ui } from './ui';
 import { MealList, NutritionSummary, Sheet } from './components';
 import { CalorieBars, NutrientIcon } from './charts';
 import { dayTotals, groupByMeal, shiftDay, weekOf } from './foods';
-import { dayNames, isScheduled, lastPerformance, nextScheduled, progress, scheduleText, setsText } from './training';
+import { dayNames, isScheduled, lastPerformance, nextScheduled, progress, scheduleText, setsText, walkText } from './training';
 import { dayNumber, labels, longDay, number, shortDay, units, weekday } from './format';
 
 export function Screen({ title, subtitle, right, children, footer }) {
@@ -26,20 +27,26 @@ export function Screen({ title, subtitle, right, children, footer }) {
   </KeyboardAvoidingView>;
 }
 
-// Today's workout: start, continue or done, with this week's count.
-function WorkoutCard({ routine, day, session, week, onStart }) {
+// Where today's workout stands: done, in progress, scheduled today, or a rest day.
+export function workoutState(routine, day, session) {
   const scheduled = isScheduled(routine, day);
   const next = nextScheduled(routine, day);
   const state = session?.finishedAt ? 'done' : session ? 'active' : scheduled ? 'today' : 'rest';
   const { done, total } = session ? progress(session) : { done: 0, total: routine.exercises.length };
   const [hours, minutes] = routine.time.split(':').map(Number);
   const time = `${((hours + 11) % 12) + 1}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'}`;
-  const subtitle = {
+  const detail = {
     done: `Done · ${done} of ${total} exercises`,
     active: `In progress · ${done} of ${total} complete`,
     today: `Today at ${time} · ${routine.minutes} min · ${total} exercises`,
     rest: `Rest day · next ${next ? dayNames[new Date(next + 'T12:00:00Z').getUTCDay()] : ''} at ${time}`,
   }[state];
+  return { state, detail, done, total, name: routine.name };
+}
+
+// Today's workout: start, continue or done, with this week's count.
+export function WorkoutCard({ routine, day, session, week, onStart }) {
+  const { state, detail: subtitle, done, total } = workoutState(routine, day, session);
   return <Card>
     <Row>
       <View style={[styles.workoutIcon, state === 'done' && { backgroundColor: colors.accent }]}>
@@ -60,18 +67,21 @@ function WorkoutCard({ routine, day, session, week, onStart }) {
   </Card>;
 }
 
-export function TodayScreen({ day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal }) {
+export function TodayScreen({ day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal, onMealMenu, next, water, note }) {
   const visible = entries.filter((entry) => !entry.hidden);
   const totals = dayTotals(visible);
   const summary = visible.find((entry) => entry.source === 'summary');
   return <Screen title="Today" subtitle={longDay(day)}
     right={<IconButton icon="barcode-outline" label="Scan a barcode" onPress={onScan} filled tone={colors.accent} />}>
     {dashboard ?? <NutritionSummary totals={totals} goals={goals} empty={!visible.length} onSetGoals={onSetGoals} />}
-    {body}
-    {workout ? <WorkoutCard {...workout} day={day} /> : null}
+    {next}
+    {!next && workout ? <WorkoutCard {...workout} day={day} /> : null}
     {summary ? <Notice>This date uses a Cronometer daily total, so individual foods can't be added.</Notice> : null}
     <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} showEmpty={!summary}
-      onSaveMeal={onSaveMeal} />
+      onSaveMeal={onSaveMeal} onMealMenu={onMealMenu} />
+    {water}
+    {note}
+    {body}
   </Screen>;
 }
 
@@ -91,7 +101,7 @@ function WeekStrip({ day, today, onSelect, logged }) {
   </Row>;
 }
 
-export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectDay, onLog, onOpen, onCopy, onSaveMeal }) {
+export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectDay, onLog, onOpen, onCopy, onSaveMeal, onMealMenu, extras }) {
   const [picking, setPicking] = useState(false);
   const visible = entries.filter((entry) => !entry.hidden);
   const logged = new Set(weekEntries.filter((entry) => !entry.hidden).map((entry) => entry.day));
@@ -117,10 +127,14 @@ export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectD
     <WeekStrip day={day} today={today} onSelect={onSelectDay} logged={logged} />
     {visible.length ? <>
       <NutritionSummary totals={dayTotals(visible)} goals={goals} />
-      <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} onSaveMeal={onSaveMeal} />
+      {extras?.window}
+      <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} onSaveMeal={onSaveMeal}
+        onMealMenu={onMealMenu} />
       {!summary && day !== today ? <Button icon="copy-outline" onPress={onCopy}>Copy these foods to today</Button> : null}
     </> : <Card><Empty icon="calendar-clear-outline" title={`Nothing logged for ${shortDay(day)}`}
       body="Backdated entries are saved to the date shown above." action="Log food" onAction={() => onLog()} /></Card>}
+    {extras?.note}
+    {extras?.fill}
     {picking && Platform.OS !== 'ios' ? picker(day, onSelectDay) : null}
     {Platform.OS === 'ios' ? <Sheet visible={picking} onClose={() => setPicking(false)} title="Choose a date">
       {picker(day, onSelectDay)}
@@ -128,8 +142,10 @@ export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectD
   </Screen>;
 }
 
-function TrainingCard({ routine, sessions, week }) {
+function TrainingCard({ routine, sessions, walks = [], week, onEditRoutine, onLogWalk, onExercise }) {
   const finished = sessions.filter((session) => session.finishedAt);
+  const recentWalks = walks.slice(0, 3);
+  const weekWalks = walks.filter((walk) => week.days?.includes(walk.day));
   return <Card>
     <Row>
       <Ionicons name="barbell-outline" size={22} color={colors.accent} />
@@ -137,6 +153,7 @@ function TrainingCard({ routine, sessions, week }) {
         <T weight="semibold">Training</T>
         <T variant="caption">{routine.name} · {scheduleText(routine)}</T>
       </View>
+      {onEditRoutine ? <IconButton icon="create-outline" label="Edit routine" onPress={onEditRoutine} /> : null}
     </Row>
     <Row style={styles.baseline}>
       <T variant="title">{week.done}</T>
@@ -144,18 +161,28 @@ function TrainingCard({ routine, sessions, week }) {
     </Row>
     {finished.length ? routine.exercises.map((exercise) => {
       const last = lastPerformance(finished, exercise.id);
-      return <Row key={exercise.id} style={styles.averageRow}>
+      return <Press key={exercise.id} onPress={() => onExercise?.(exercise)} label={`${exercise.name} history`} style={[ui.row, styles.averageRow]}>
         <T style={ui.grow}>{exercise.name}</T>
         <T variant="caption" numberOfLines={1} style={styles.lastSets}>{last ? setsText(last.sets) : 'Not done yet'}</T>
-      </Row>;
+        <Ionicons name="chevron-forward" size={16} color={colors.secondary} />
+      </Press>;
     }) : <T variant="caption">Finish a workout to see each exercise's latest sets here.</T>}
+    <Row style={styles.walkHeader}>
+      <Ionicons name="walk-outline" size={20} color={colors.accent} />
+      <T weight="semibold" style={ui.grow}>Walks{weekWalks.length ? ` · ${weekWalks.length} this week` : ''}</T>
+      {onLogWalk ? <Button compact icon="add" onPress={onLogWalk}>Log walk</Button> : null}
+    </Row>
+    {recentWalks.length ? recentWalks.map((walk) => <Row key={walk.id} style={styles.averageRow}>
+      <T style={ui.grow}>{shortDay(walk.day)}</T>
+      <T variant="caption">{walkText(walk)}</T>
+    </Row>) : <T variant="caption">Log a walk's time and distance. Steps keep coming from Apple Health.</T>}
   </Card>;
 }
 
-export function ProgressScreen({ summary, goals, range, onRange, training, body }) {
-  return <Screen title="Progress" subtitle={`Last ${range} days`}>
-    <Segmented label="Date range" value={range} onChange={onRange}
-      options={[{ value: 7, label: '7 days' }, { value: 30, label: '30 days' }, { value: 90, label: '90 days' }]} />
+export function ProgressScreen({ summary, goals, range, today, onPreset, onCustom, training, body }) {
+  const subtitle = range.key === 'custom' || range.key === 'all' ? `${shortDay(range.from)} – ${shortDay(range.to)} · ${range.days} days` : `Last ${range.days} days`;
+  return <Screen title="Progress" subtitle={subtitle}>
+    <RangePicker range={range} today={today} onPreset={onPreset} onCustom={onCustom} />
     {body}
     <Card>
       <T variant="caption" weight="semibold">Average calories per day</T>
@@ -166,11 +193,11 @@ export function ProgressScreen({ summary, goals, range, onRange, training, body 
           <T variant="caption">kcal</T>
         </Row>}
       <T variant="caption">
-        {summary.logged ? `Logged on ${summary.logged} of ${range} days · averaged over ${summary.averages.kcal.days} complete ${summary.averages.kcal.days === 1 ? 'day' : 'days'}`
+        {summary.logged ? `Logged on ${summary.logged} of ${range.days} days · averaged over ${summary.averages.kcal.days} complete ${summary.averages.kcal.days === 1 ? 'day' : 'days'}`
           : 'Log a few days to see your averages here.'}
       </T>
-      {range <= 30 ? <CalorieBars perDay={summary.perDay.slice(-14)} goal={goals.kcal} /> : null}
-      {range <= 30 ? <Row style={styles.legend}>
+      {range.days <= 31 ? <CalorieBars perDay={summary.perDay.slice(-14)} goal={goals.kcal} /> : null}
+      {range.days <= 31 ? <Row style={styles.legend}>
         <View style={[styles.swatch, { backgroundColor: colors.accent }]} /><T variant="caption">Complete</T>
         <View style={[styles.swatch, { backgroundColor: colors.review }]} /><T variant="caption">Partial</T>
         {goals.kcal ? <><View style={styles.goalSwatch} /><T variant="caption">Goal</T></> : null}
@@ -215,5 +242,6 @@ const styles = StyleSheet.create({
   goalSwatch: { width: 14, height: 2, backgroundColor: colors.text, opacity: 0.5 },
   averageRow: { minHeight: 36 },
   lastSets: { maxWidth: '55%', textAlign: 'right' },
+  walkHeader: { marginTop: space.sm, paddingTop: space.sm + 4, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   workoutIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
 });
