@@ -1,0 +1,56 @@
+# Design direction
+
+Evergreen dark mode with a lime accent, built around the notebook-and-leaf mark. The app opens to a quick read of the day, with detail one tap away.
+
+## Palette
+
+Defined as `colors` in `src/App.js`. Use these tokens rather than new hex values.
+
+| Token | Value | Use |
+|---|---|---|
+| `background` | `#111B16` deep evergreen | Screens, bottom navigation, text on lime |
+| `surface` | `#192820` pine | Meal groups, nutrient cards, chart panels |
+| `elevated` | `#22352A` forest | Sheets, filters, selected rows, secondary buttons |
+| `border` | `#3B5245` muted pine | Dividers, field outlines, card edges |
+| `text` | `#F0F6EE` soft cream | Titles, food names, key numbers |
+| `secondary` | `#B9C8BE` soft sage | Units, dates, sources, secondary labels |
+| `accent` | `#C6F78C` leaf lime | Log food, selected controls, weight trend line |
+| water (planned) | `#8CCBF4` cool blue | Hydration progress and quick adds |
+| `review` | `#F2C477` warm amber | Possible duplicates, partial totals, sync issues |
+
+- Use lime sparingly. On Today, **Log food** is the strongest lime element. Keep data in cream and sage.
+- Never rely on color alone: pair status colors with text or an icon.
+- Dark text on filled lime buttons.
+
+## Type, layout, motion, accessibility
+
+- Inter for labels and body (planned; system font until then). Tabular numerals for calories, macros and weigh-ins. Numbers carry the hierarchy.
+- 8-point spacing, about 20 px side padding, 16–20 px card corners. Dividers between meal rows keep the diary compact.
+- Short transitions for opening the log sheet, expanding meals and changing ranges. Light haptic on a successful scan or save. Respect reduced motion.
+- Tap targets at least 48 × 48. Respect system text size. Verify contrast on both phones. Label every control for screen readers.
+
+## Branding
+
+- Launcher icon: the notebook-and-leaf mark (`assets/icon.png`, Android adaptive foreground in `assets/adaptive-icon.png`).
+- The **NutriJournal** wordmark is for onboarding and About. Daily screens use descriptive titles such as **Today** and **Progress**.
+- The installed app name is still **Nutrition Journal**. Changing it is a separate decision.
+
+## Screens
+
+| Screen | Design |
+|---|---|
+| Today | Date and a large calories-logged number. Protein and fiber side by side, carbs and fat below. Compact meal rows. **Log food** and **Scan barcode** within thumb reach. Later: water, latest weight, today's workout. |
+| Diary | Compact date picker, expandable meal groups. Rows show portion and calories; source (e.g. Cronometer) in the entry detail. Missing data beside the total, e.g. "3 foods missing calories". |
+| Log food | Bottom sheet with Scan, Search and Manual entry at similar prominence, plus recent foods. After a scan, go straight to product and serving with a clear **Save to Breakfast** button. |
+| Progress | Latest weigh-in and change since a chosen start. Raw weigh-ins as muted dots, 7-day trend as a lime line. Easy "Since October" or custom range. Body composition in its own section with source and units. Later a Training section. |
+| Settings | Cronometer imports, Apple Health, device sync with last successful sync in plain language, backup and restore. Duplicate review gets its own screen with a clear decision per match. |
+
+Navigation: four tabs, Today, Diary, Progress and Settings, the same on iPhone and Pixel. Design Today and Log food first: scan → adjust serving → save → see totals update.
+
+## Training (planned)
+
+- A reusable, editable workout template for the Bowflex PR3000 routine, scheduled Monday, Wednesday and Friday. The exact five exercises must be confirmed before seeding.
+- Quick checklist completion with optional per-set reps and resistance, showing last performance beside each exercise. In-progress sessions survive closing the app.
+- Manual walking log with duration and optional distance. Later, Apple Health and Health Connect workouts and steps, with source preserved and manual/imported overlaps flagged.
+- Exercise is shown separately from nutrition. Calories logged stay food intake; estimated burn never raises the food budget.
+- Order: checklist and history first; rest timers, reminders and activity imports after that works on both phones.

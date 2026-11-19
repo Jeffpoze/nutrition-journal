@@ -1,0 +1,50 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { buildBackup, readBackup, restorePlan } = require('../src/backup');
+
+const entry = (id, extra = {}) => ({ id, day: '2026-11-19', meal: 'Lunch', name: 'Soup ' + id, amount: '1 bowl',
+  time: '', source: 'manual', kcal: 200, protein: 10, carbs: null, fat: 5, fiber: 2, ...extra });
+const meta = { appVersion: '0.2.0', schemaVersion: 1, exportedAt: '2026-11-19T12:00:00.000Z' };
+
+test('a backup round-trips entries and removal markers', () => {
+  const entries = [entry('a'), entry('b', { hidden: true })];
+  const backup = readBackup(buildBackup(entries, meta));
+  assert.equal(backup.entries.length, 2);
+  assert.equal(backup.entries[1].hidden, true);
+  const plan = restorePlan(backup, []);
+  assert.equal(plan.add.length, 2);
+  assert.equal(plan.add.filter((item) => !item.hidden).length, 1);
+});
+
+test('restoring the same backup twice adds nothing', () => {
+  const entries = [entry('a'), entry('b')];
+  const plan = restorePlan(readBackup(buildBackup(entries, meta)), entries);
+  assert.equal(plan.add.length, 0);
+  assert.equal(plan.unchanged, 2);
+});
+
+test('restore keeps local versions, applies removals and never deletes local entries', () => {
+  const local = [entry('a', { kcal: 250 }), entry('b'), entry('local-only')];
+  const backup = readBackup(buildBackup([entry('a'), entry('b', { hidden: true }), entry('c')], meta));
+  const plan = restorePlan(backup, local);
+  assert.deepEqual(plan.add.map((item) => item.id), ['c']);
+  assert.deepEqual(plan.hide.map((item) => item.id), ['b']);
+  assert.equal(plan.unchanged, 1);
+});
+
+test('restore does not combine a daily total with foods on the same date', () => {
+  const total = entry('cronometer:total:1', { source: 'summary', meal: 'Daily total', name: 'Cronometer daily total' });
+  const backup = readBackup(buildBackup([total, entry('x', { day: '2026-11-20' })], meta));
+  const plan = restorePlan(backup, [entry('a')]);
+  assert.deepEqual(plan.conflicts.map((item) => item.id), [total.id]);
+  assert.deepEqual(plan.add.map((item) => item.id), ['x']);
+});
+
+test('invalid backups are rejected before anything is restored', () => {
+  assert.throws(() => readBackup('not json'), /backup file/);
+  assert.throws(() => readBackup('{"entries":[]}'), /backup file/);
+  const bad = buildBackup([entry('a'), entry('b', { day: '2026-02-30' }), entry('c', { kcal: -1 })], meta);
+  assert.throws(() => readBackup(bad), /2 unreadable entries/);
+  const future = JSON.stringify({ app: 'nutrition-journal', format: 99, entries: [] });
+  assert.throws(() => readBackup(future), /newer version/);
+});
