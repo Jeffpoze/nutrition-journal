@@ -19,7 +19,9 @@ import { DiaryScreen, ProgressScreen, TodayScreen } from './screens';
 import { ImportReview, SettingsScreen } from './SettingsScreen';
 import LogFoodSheet from './LogFoodSheet';
 import WorkoutSheet from './WorkoutSheet';
-import { connectHealth, fetchHealthChanges, fetchMedicationDoses, healthSupported } from './health';
+import { connectHealth, healthSupported } from './health';
+import { readHealthIntoDb } from './healthSync';
+import { registerBackgroundSync } from './background';
 import { BodyCard, DoseSheet, DosesCard, HealthSettings, WeightCard } from './BodyViews';
 import { TodayDashboard } from './Dashboard';
 import { eraseServerCopy, joinPairing, leavePairing, loadPairing, pendingCount, startPairing, syncNow, syncUrl } from './syncClient';
@@ -154,6 +156,7 @@ function Journal() {
 
   useEffect(() => {
     scheduleSync(500);
+    registerBackgroundSync().catch(() => {});
     const timer = setInterval(() => { if (AppState.currentState === 'active') runSyncNow(); }, 60_000);
     return () => { clearInterval(timer); clearTimeout(syncTimer.current); };
   }, []);
@@ -214,21 +217,7 @@ function Journal() {
     if (syncing.current) return;
     syncing.current = true;
     try {
-      const anchors = settingsRef.current.healthAnchors ?? {};
-      const changes = await fetchHealthChanges(anchors);
-      const nextAnchors = { ...anchors };
-      const errors = {};
-      await db.withExclusiveTransactionAsync(async (transaction) => {
-        for (const [type, change] of Object.entries(changes)) {
-          if (change.error) { errors[type] = change.error; continue; }
-          await storage.applyHealthChanges(transaction, change);
-          nextAnchors[type] = change.anchor;
-        }
-        await storage.writeSetting(transaction, 'healthAnchors', nextAnchors);
-        await storage.writeSetting(transaction, 'healthLastSync', new Date().toISOString());
-      });
-      const healthDoses = await fetchMedicationDoses({ ask });
-      if (Array.isArray(healthDoses)) for (const dose of healthDoses) await storage.putRecord(db, 'doses', dose);
+      const { errors } = await readHealthIntoDb(db, { ask });
       setHealthErrors(errors);
       await reload();
       if (!quiet) setToast({ message: 'Apple Health synced' });

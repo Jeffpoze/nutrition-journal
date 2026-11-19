@@ -39,7 +39,8 @@
           "background": false
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-background-task"
     ],
     "extra": {
       "syncUrl": "https://nutrition-journal-sync.jeffpoze.workers.dev"
