@@ -13,11 +13,13 @@ test('frames end with the byte-sum checksum', () => {
 });
 
 test('the food scale streams tenths of a gram with a steady flag, and logged amounts give grams per serving', () => {
-  assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020501f802fd7e1f0258020188')), { grams: 76.5, steady: true });
-  assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020501f001a97e1f025802012b')), { grams: 42.5, steady: false });
+  assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020501f802fd7e1f0258020188')), { grams: 76.5, steady: true, unit: 1 });
+  assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020501f001a97e1f025802012b')), { grams: 42.5, steady: false, unit: 1 });
   assert.equal(kitchen.readKitchen(qn.fromHex('1012006c01020501f802fd7e1f0258020189')), null, 'bad checksum');
   assert.equal(kitchen.readKitchen(qn.fromHex('101401023127100b6109f60c160aa60b5e09adeb')), null, 'a body scale frame is not food');
   assert.equal(kitchen.gramsIn('1 bar (40 g)'), 40);
   assert.equal(kitchen.gramsIn('1 cup'), null);
   assert.ok(kitchen.NAME.test('QN-KS'));
+  // The same 169 g with the display switched to another unit: still grams, only the unit flag changes.
+  assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020508f9069a3e1f02580201f1')), { grams: 169, steady: true, unit: 8 });
 });
