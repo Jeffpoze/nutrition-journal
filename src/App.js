@@ -364,13 +364,13 @@ function Journal() {
   }
 
   // Reads a picked file, then deletes the app's cached copy. Returns null if canceled.
-  async function pickText(kind) {
+  async function pickText(kind, limit = 15_000_000) {
     const result = await getDocumentAsync({ copyToCacheDirectory: true });
     if (result.canceled) return null;
     const asset = result.assets[0];
     const file = new File(asset.uri);
     try {
-      if ((asset.size ?? file.size) > 15_000_000) throw new Error('Choose a ' + kind + ' smaller than 15 MB.');
+      if ((asset.size ?? file.size) > limit) throw new Error(`Choose a ${kind} smaller than ${Math.round(limit / 1_000_000)} MB.`);
       return await file.text();
     } finally {
       if (file.exists) file.delete();
@@ -421,7 +421,8 @@ function Journal() {
 
   function chooseRestore() {
     run(async () => {
-      const source = await pickText('backup');
+      // Backups carry Apple Health history, which grows over time.
+      const source = await pickText('backup', 80_000_000);
       if (source === null) return;
       const backup = readBackup(source);
       const preview = restorePlan(backup, await storage.readEntries(db));
@@ -449,6 +450,10 @@ function Journal() {
             for (const item of more.workouts) await storage.putRecord(transaction, 'workouts', item);
             for (const item of more.doses) await storage.putRecord(transaction, 'doses', item);
             await storage.applyHealthChanges(transaction, { records: more.health });
+            // A phone without Apple Health shows where its Health data came from and how fresh it is.
+            if (!healthSupported && more.health.length) {
+              await storage.writeSetting(transaction, 'healthCopiedFrom', { exportedAt: backup.exportedAt, samples: more.health.length });
+            }
             for (const entry of result.add) await storage.putEntry(transaction, entry);
             for (const entry of result.hide) await storage.hideEntry(transaction, entry.id);
             for (const food of more.favorites) await storage.putFavorite(transaction, food, food.createdAt);
@@ -472,7 +477,7 @@ function Journal() {
           water={dailyTotals(healthRecords, 'water').get(today)?.value} waterGoal={settings.bodyGoals?.water}
           onSetGoals={() => setTab('settings')} />}
         body={<BodyCard day={today} records={healthRecords} doses={doses} connected={Boolean(settings.healthConnected)}
-          supported={healthSupported} onConnect={connect} onLogDose={() => setDosing(true)} />} />}
+          supported={healthSupported} copied={settings.healthCopiedFrom} onConnect={connect} onLogDose={() => setDosing(true)} />} />}
       {tab === 'diary' && <DiaryScreen day={diaryDay} today={today} entries={onDay(diaryDay)} goals={goals}
         weekEntries={visible.filter((entry) => week.has(entry.day))} onSelectDay={setDiaryDay} onOpen={setOpen}
         onLog={(meal, mode) => startLog(diaryDay, meal, mode ? { mode } : {})} onCopy={() => copyToToday()} />}
@@ -484,7 +489,7 @@ function Journal() {
         </>} />}
       {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appVersion} bodyGoals={settings.bodyGoals}
         onSaveBodyGoals={(value) => run(async () => { await storage.writeSetting(db, 'bodyGoals', value); await reload(); })}
-        health={<HealthSettings supported={healthSupported} connected={Boolean(settings.healthConnected)} lastSync={settings.healthLastSync}
+        health={<HealthSettings supported={healthSupported} copied={settings.healthCopiedFrom} connected={Boolean(settings.healthConnected)} lastSync={settings.healthLastSync}
           records={healthRecords} errors={healthErrors} busy={busy} onConnect={connect} onSync={() => syncHealth()} onDisconnect={disconnect} />}
         onSaveGoals={(value) => run(async () => { await storage.writeSetting(db, 'goals', value); await reload(); })}
         onImport={chooseImport} onBackup={exportBackup} onRestore={chooseRestore} />}

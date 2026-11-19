@@ -27,7 +27,7 @@ function Metric({ icon, tone = colors.accent, label, value, unit, detail }) {
 }
 
 // Today: the latest weight with its trend, today's water and steps, last night's sleep, and the last dose.
-export function BodyCard({ day, records, doses, connected, supported, onConnect, onLogDose }) {
+export function BodyCard({ day, records, doses, connected, supported, copied, onConnect, onLogDose }) {
   if (supported && !connected) {
     return <Press onPress={onConnect} label="Connect Apple Health" style={styles.connect}>
       <Ionicons name="heart-outline" size={22} color={colors.accent} />
@@ -57,6 +57,7 @@ export function BodyCard({ day, records, doses, connected, supported, onConnect,
       <Metric icon="walk-outline" tone={colors.secondary} label="Steps" value={steps ? number(steps.value) : null}
         detail={steps ? steps.sources.join(', ') : null} />
     </View>
+    {copied ? <T variant="caption">From your iPhone backup · copied {when(copied.exportedAt)}{daysAgo(copied.exportedAt) >= 2 ? ' · restore a newer backup to update' : ''}</T> : null}
     <Row style={styles.doseRow}>
       <Ionicons name="medical-outline" size={18} color={colors.secondary} />
       <T variant="caption" style={ui.grow}>{dose ? `Last dose: ${dose.medication}${dose.dose ? ' ' + dose.dose : ''} · ${relative(dose.takenAt)}` : 'No medication doses logged'}</T>
@@ -179,14 +180,17 @@ export function DoseSheet({ visible, last, onClose, onSave }) {
 }
 
 // Settings: connection state, last sync, and what each type brought in, with its sources.
-export function HealthSettings({ supported, connected, lastSync, records, errors, busy, onConnect, onSync, onDisconnect }) {
-  if (!supported) return <Card><Row>
-    <Ionicons name="heart-outline" size={22} color={colors.secondary} />
-    <View style={ui.grow}>
-      <T weight="semibold">Apple Health</T>
-      <T variant="caption">Available on iPhone. Health data from your iPhone will reach this phone once sync between phones is added.</T>
-    </View>
-  </Row></Card>;
+export function HealthSettings({ supported, connected, lastSync, records, errors, busy, onConnect, onSync, onDisconnect, copied }) {
+  if (!supported) return <Card>
+    <Row>
+      <Ionicons name="heart-outline" size={22} color={copied ? colors.accent : colors.secondary} />
+      <View style={ui.grow}>
+        <T weight="semibold">Apple Health from your iPhone</T>
+        <T variant="caption">{copied ? `Copied ${when(copied.exportedAt)} · ${number(copied.samples)} samples` : 'Not copied yet'}</T>
+      </View>
+    </Row>
+    <T variant="caption">To update: on the iPhone, tap Save backup and send the file to this phone (Google Drive, email or Quick Share). Then tap Restore backup here. Restoring again only adds what's new.</T>
+  </Card>;
   const summary = [
     ['weight', 'Weight'], ['bodyFat', 'Body fat'], ['leanMass', 'Lean mass'], ['water', 'Water'], ['sleep', 'Sleep'],
     ['steps', 'Steps'], ['restingHeartRate', 'Resting heart rate'], ['hrv', 'HRV'],
