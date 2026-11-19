@@ -6,6 +6,8 @@ import * as Haptics from 'expo-haptics';
 import { colors, radius, space } from './theme';
 import { Button, Card, Chip, Empty, Field, Notice, Press, Row, Segmented, T, styles as ui } from './ui';
 import { Sheet } from './components';
+import { ScaleWeigh } from './ScaleWeigh';
+import { gramsIn } from './kitchenScale';
 import { filterFoods, logMeal, mealOrder, mealTotals, reuseFood } from './foods';
 import { numberOrNull } from './diary';
 import { lookupBarcode, scaleProduct } from './barcode';
@@ -260,6 +262,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       {factors.map((value) => <Chip key={value} selected={count === value} label={`${value} servings`}
         onPress={() => setCount(value)}>{factorLabel(value)}</Chip>)}
     </Row> : <Field label="Weight (g)" value={grams} onChangeText={setGrams} keyboardType="decimal-pad" />}
+    <ScaleWeigh onUse={(weighed) => { setPortion(null); setGrams(String(weighed)); }} />
     {gramsValue > 0 ? <T variant="caption">Logs {portionText}</T> : null}
     {scaled ? <Preview values={scaled} /> : null}
     {product.kcalFromKj ? <Notice icon="swap-horizontal">Calories converted from kilojoules on the label.</Notice> : null}
@@ -360,6 +363,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
           onPress={() => { setFactor(value); setCustom(''); }}>{factorLabel(value)}</Chip>)}
       </Row>
       <Field label="Other amount" value={custom} onChangeText={setCustom} keyboardType="decimal-pad" placeholder="e.g. 0.75" />
+      {gramsIn(food.amount) ? <ScaleWeigh onUse={(weighed) => setCustom(String(Math.round(weighed / gramsIn(food.amount) * 1000) / 1000))} /> : null}
       {amount > 0 ? <>
         <Card padded={false} style={styles.list}>
           {logMeal(saved, { day, meal, factor: amount, makeId: () => 'preview' }).map((item, index) => <View key={index}>

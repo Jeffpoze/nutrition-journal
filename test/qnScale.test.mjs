@@ -34,3 +34,13 @@ test('a measurement gives weight, the steady flag and impedances; bad checksums 
   assert.deepEqual([reading.kg, reading.lb, reading.steady, reading.impedance], [81.1, 178.8, true, [533, 484]]);
   assert.equal(qn.respond(qn.fromHex('100b151fae01021501e400fb')).kind, 'invalid');
 });
+
+test('the food scale streams tenths of a gram with a steady flag, and logged amounts give grams per serving', () => {
+  const kitchen = require('../src/kitchenScale.js');
+  assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020501f802fd7e1f0258020188')), { grams: 76.5, steady: true });
+  assert.deepEqual(kitchen.readKitchen(qn.fromHex('1012006c01020501f001a97e1f025802012b')), { grams: 42.5, steady: false });
+  assert.equal(kitchen.readKitchen(qn.fromHex('1012006c01020501f802fd7e1f0258020189')), null, 'bad checksum');
+  assert.equal(kitchen.gramsIn('1 bar (40 g)'), 40);
+  assert.equal(kitchen.gramsIn('1 cup'), null);
+  assert.ok(kitchen.NAME.test('QN-KS'));
+});

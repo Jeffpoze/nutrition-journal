@@ -2,8 +2,8 @@
 // Arboleaf protocols can be decoded. Nothing is sent to the scale except the standard requests to listen.
 // The capture is saved to Documents/scale-lab.json on this phone and stays here.
 import React, { useEffect, useRef, useState } from 'react';
-import { PermissionsAndroid, Platform, StyleSheet, View } from 'react-native';
-import { BleManager } from 'react-native-ble-plx';
+import { Platform, StyleSheet, View } from 'react-native';
+import { ble, hexOf, permitBluetooth } from './ble';
 import { File, Paths } from 'expo-file-system';
 import { colors, radius, space } from './theme';
 import { Button, Notice, Row, T, styles as ui } from './ui';
@@ -12,13 +12,7 @@ import * as qn from './qnScale';
 
 const toBase64 = (bytes) => btoa(String.fromCharCode(...bytes));
 
-const hex = (base64) => {
-  if (!base64) return null;
-  const bytes = atob(base64);
-  let out = '';
-  for (let i = 0; i < bytes.length; i++) out += bytes.charCodeAt(i).toString(16).padStart(2, '0');
-  return out;
-};
+const hex = hexOf;
 
 // Scales usually advertise a name or a vendor service. Anything with data counts so nothing is missed.
 // Chipsea / Qingniu style scales advertise one of these short service ids.
@@ -27,15 +21,7 @@ const scaleService = (uuids) => (uuids ?? []).some((uuid) => /^0000(ffe0|fff0|ff
 const likelyScale = (device) => /arbo|scale|qn|yolanda|chipsea|fit|kitchen|food|lefu|icomon/i.test(device.name ?? device.localName ?? '')
   || Boolean(device.manufacturerData) || Boolean(device.serviceData);
 
-let manager = null;
-const ble = () => (manager ??= new BleManager());
-
-async function permit() {
-  if (Platform.OS !== 'android') return true;
-  const result = await PermissionsAndroid.requestMultiple([
-    PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN, PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT]);
-  return Object.values(result).every((value) => value === PermissionsAndroid.RESULTS.GRANTED);
-}
+const permit = permitBluetooth;
 
 export function ScaleLab({ visible, onClose }) {
   const [devices, setDevices] = useState({});
