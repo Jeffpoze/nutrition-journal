@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Nutrition Journal",
+    "slug": "nutrition-journal",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "bundleIdentifier": "com.jeffpoze.nutritionjournal",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.jeffpoze.nutritionjournal",
+      "allowBackup": false
+    },
+    "plugins": [
+      ["expo-camera", {
+        "cameraPermission": "Allow Nutrition Journal to scan food barcodes.",
+        "recordAudioAndroid": false,
+        "microphonePermission": false
+      }]
+    ]
+  }
+}
