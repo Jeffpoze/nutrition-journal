@@ -110,7 +110,7 @@ export function WeightCard({ records, goal, range }) {
         <View style={styles.line} /><T variant="caption">7-day trend</T>
       </Row>
       <Notice icon="information-circle-outline" tone={colors.secondary}>
-        Each day uses its earliest weigh-in from your scale{scaleNames ? ` (${scaleNames})` : ''}, since morning readings are the most comparable. Weights typed into other apps count only on days without a scale reading. The trend averages the last 7 days that have one.
+        Each day uses its first weigh-in from 4 AM on, from your scale{scaleNames ? ` (${scaleNames})` : ''}, since morning readings are the most comparable. A small-hours weigh-in counts only on days without a later one. Weights typed into other apps count only on days without a scale reading. The trend averages the last 7 days that have one.
       </Notice>
       {points.slice(-5).reverse().map((point) => <Row key={point.day} style={styles.reading}>
         <T style={ui.grow}>{shortDay(point.day)}</T>

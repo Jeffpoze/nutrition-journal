@@ -67,3 +67,14 @@ test('a scale reading wins over an earlier weight typed into another app', () =>
   assert.equal(day.value, 180);
   assert.equal(day.readings, 2);
 });
+
+test('a small-hours weigh-in counts only when the day has no reading from 4 AM on', () => {
+  const at = (hour, minute) => new Date(2026, 10, 19, hour, minute).toISOString();
+  const late = weight('late', at(1, 51), 180.4);
+  const morning = weight('morning', at(10, 6), 180.2);
+  assert.equal(h.weightSeries([late, morning])[0].value, 180.2);
+  assert.equal(h.weightSeries([morning, late])[0].value, 180.2, 'order does not matter');
+  assert.equal(h.weightSeries([late])[0].value, 180.4, 'the only reading still counts');
+  const evening = weight('evening', at(21, 0), 181);
+  assert.equal(h.weightSeries([evening, morning, late])[0].value, 180.2, 'the first one from 4 AM on, not the latest');
+});
