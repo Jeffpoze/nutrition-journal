@@ -1,0 +1,218 @@
+ID:Example Person
+Body Composition Analysis
+Height:5'10"
+Age:45
+Gender: Male
+03/02/2026 07:45
+| Body Composition Analysis
+Values
+Body Water
+Soft Lean
+Mass
+Body Water
+(L)
+Protein
+(Ib)
+Bone Mass
+(1b)
+Body Fat
+Mass
+(Ib)
+48.1
+48.1
+140.2
+31.6
+6.9
+40
+Fat Free
+Mass
+Weight
+Normal
+Range
+45.2~58.7
+150
+190.0
+23.8~29.2
+5.9~9.9
+18.9~37.8
+Subcutaneous
+Fat
+18.0%
+7.7~15
+Percentage
+BMR
+Basal Metabolic
+1850 kcal
+1822.5~2156.5
+Muscle Fat Analysis
+Under
+Rate
+Normal
+Over
+Weight
+(b)
+Body Fat M
+ass
+(Ib)
+Skeletal Mu
+scle
+(Ib)
+85
+80
+70
+115
+160
+110
+• 40
+145
+190.0
+280
+130
+175
+400
+150
+205%
+520%
+170%
+92.4
+Normal Range
+132.5~179.1ął
+18.9~37.8
+67.5~82.6
+LBM
+Fat-free Body
+Weight
+150lb
+120.6~147.2
+Skeletal
+92.4lb
+Muscle
+67.5~82.6
+Metabolic Age
+47
+| Fat Analysis
+BMI
+•Under • Normal MOver Over
+excessively
+PBF
+- Normal - Mild
+_ Obesity
+Fat Analysis
+Under
+BMI
+(kg/m z)
+PBF(%)
+Body Fat Percentage
+Under
+Visceral Fat
+Body Fat
+Percentage
+obesity
+Normal
+Over
+18.5
+Normal Range
+25
+45
+55
+| 26.4
+16.7~22.5
+50
+21.1
+8
+Body Balance
+Upper
+5.4~22.5
+extremity
+Balanced Slightly
+Severely
+Lower
+Balanced
+Slightly
+Severely
+extremity
+Over
+Uneven
+uneven
+Upper and
+lower
+• Balanced - Slightly
+Severely
+extremities
+Body Strength
+| Muscle Balance
+Soft Lean Mass
+%
+Evaluation
+Body Fat Mass
+Segmental Fat Analysis
+Evaluation
+Upper
+• Normal
+• Insufficient Developed
+extremity
+Lower
+• Normal |
+- Insufficient
+_ Developed
+extremity
+7.1lb
+7.9lb
+3.5lb
+3.6Ib
+Muscle
+• Normal Insufficient Developed
+91.9%
+92.7%
+255.8%
+265.9%
+Sufficient
+Sufficient
+Over
+Over
+Fitness score
+58.0lb
+241b
+88.8%
+254.9%
+Under
+Over
+Fitness score: 7 0.0/100
+22.01b
+96.8%
+Sufficient
+22.3lb
+98%
+Sufficient
+6.21b
+164.5%
+Over
+6.31b
+165.9%
+Over
+• Nutrition Evaluation
+Body Water
+• Normal
+Protein
+~ Normal
+Body Fat
+Normal
+Mass
+Bone Mass
+• Normal
+Lack
+• Lack
+Lack
+• Lack
+MOver
+Additional Data
+Weight Control
+Normal weight
+Weight Control
+Fat mass control
+Muscle control
+1801b
+-10.01b
+-10.01b
++Olb
+From arboleaf

@@ -6,9 +6,13 @@ import { colors, radius, space } from './theme';
 import { Button, Card, Field, Notice, Row, Segmented, T, styles as ui } from './ui';
 import { Sheet } from './components';
 import { WeightChart } from './charts';
+import { BodyMap } from './BodyMap';
 import { DateField } from './DateField';
 import { cleanScan, scanChange, scanFields, scanSeries, segments } from './scans';
 import { shortDay } from './format';
+import { canReadReports, pickAndReadReport } from './reportReader';
+
+const localDayOf = (iso) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
 
 const highlight = ['skeletalMuscle', 'bodyWater', 'protein', 'visceralFat', 'bmr', 'metabolicAge'];
 const chartable = ['skeletalMuscle', 'bodyFat', 'fatMass', 'bodyWater', 'visceralFat', 'bmr'];
@@ -18,7 +22,6 @@ const signed = (value, unit) => `${value > 0 ? '+' : value < 0 ? '−' : '±'}${
 
 export function BodyScansCard({ scans, range, onAdd }) {
   const [metric, setMetric] = useState('skeletalMuscle');
-  const [segmentKind, setSegmentKind] = useState('segmentMuscle');
   const latest = [...scans].sort((a, b) => (a.takenAt < b.takenAt ? 1 : -1))[0];
   const options = chartable.filter((key) => scans.some((scan) => scan[key] != null))
     .map((key) => ({ value: key, label: fieldOf(key).label.replace('Skeletal muscle', 'Muscle').replace('Body water', 'Water').replace('Visceral fat', 'Visceral') }));
@@ -50,22 +53,12 @@ export function BodyScansCard({ scans, range, onAdd }) {
         <Segmented label="Measurement" value={current} onChange={setMetric} options={options.slice(0, 4)} />
         <WeightChart points={points} unit={fieldOf(current).unit} reading="scan" what={fieldOf(current).label} />
       </> : null}
-      {latest.segmentMuscle || latest.segmentFat ? <>
-        <Segmented label="Segments" value={latest[segmentKind] ? segmentKind : (latest.segmentMuscle ? 'segmentMuscle' : 'segmentFat')}
-          onChange={setSegmentKind} options={[{ value: 'segmentMuscle', label: 'Muscle by segment' }, { value: 'segmentFat', label: 'Fat by segment' }]} />
-        <View style={styles.grid}>
-          {segments.map((segment) => {
-            const values = latest[latest[segmentKind] ? segmentKind : (latest.segmentMuscle ? 'segmentMuscle' : 'segmentFat')] ?? {};
-            return values[segment.key] != null ? <View key={segment.key} style={styles.cell}>
-              <T variant="caption">{segment.label}</T>
-              <T weight="semibold" style={styles.tabular}>{show(values[segment.key], 'lb')}</T>
-            </View> : null;
-          })}
-        </View>
-      </> : null}
+      {latest.segmentMuscle || latest.segmentFat ? <BodyMap latest={latest}
+        previous={[...scans].sort((x, y) => (x.takenAt < y.takenAt ? 1 : -1)).find((scan) => scan.id !== latest.id
+          && (scan.segmentMuscle || scan.segmentFat))} /> : null}
       <T variant="caption">Values come from your scale app's report, exactly as written. NutriJournal doesn't estimate them.</T>
     </> : <Notice icon="information-circle-outline" tone={colors.secondary}>
-      In the Arboleaf app, open a weigh-in's report, then tap Add here and copy the numbers. Weight, body fat and lean mass still arrive through Apple Health on their own.
+      In the Arboleaf app, save a weigh-in's report as a PDF (or take a screenshot), then tap Add › Read a report. Weight, body fat and lean mass still arrive through Apple Health on their own.
     </Notice>}
   </Card>;
 }
@@ -74,17 +67,51 @@ export function ScanSheet({ visible, today, onClose, onSave }) {
   const [form, setForm] = useState({});
   const [day, setDay] = useState(today);
   const [error, setError] = useState('');
-  useEffect(() => { if (visible) { setForm({}); setDay(today); setError(''); } }, [visible]);
+  const [reading, setReading] = useState(null); // null · 'busy' · { file, checks }
+  const [takenAt, setTakenAt] = useState(null);
+  useEffect(() => { if (visible) { setForm({}); setDay(today); setError(''); setReading(null); setTakenAt(null); } }, [visible]);
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
   function save() {
     try {
-      onSave(cleanScan(form, { id: 'scan-' + Date.now().toString(36), takenAt: new Date(day + 'T12:00:00').toISOString(), source: 'Entered from report' }));
+      const when = takenAt && takenAt.slice(0, 10) <= today ? takenAt : new Date(day + 'T12:00:00').toISOString();
+      onSave(cleanScan(form, { id: 'scan-' + Date.now().toString(36), takenAt: when,
+        source: reading?.file ? 'Arboleaf report' : 'Entered from report' }));
     } catch (problem) { setError(problem.message); }
   }
+
+  // Fills the form from a report; every value stays editable and nothing is saved until Save.
+  async function readReport() {
+    setError('');
+    setReading('busy');
+    try {
+      const result = await pickAndReadReport();
+      if (!result) { setReading(null); return; }
+      if (!result.ok) { setReading({ file: result.file, checks: result.checks }); return; }
+      const next = {};
+      for (const [key, value] of Object.entries(result.values)) {
+        if (key === 'segmentMuscle' || key === 'segmentFat') {
+          for (const [segment, amount] of Object.entries(value)) if (amount != null) next[`${key === 'segmentMuscle' ? 'muscle' : 'fat'}.${segment}`] = String(amount);
+        } else if (value != null) next[key] = String(value);
+      }
+      setForm(next);
+      if (result.takenAt) { setTakenAt(result.takenAt); setDay(localDayOf(result.takenAt)); }
+      setReading({ file: result.file, checks: result.checks, count: Object.keys(next).length });
+    } catch (problem) {
+      setReading(null);
+      setError(`Couldn't read that file: ${problem.message}`);
+    }
+  }
   const groups = [...new Set(scanFields.map((field) => field.group))];
-  return <Sheet visible={visible} onClose={onClose} title="Add body scan" subtitle="Copy the numbers from your scale app's report"
+  return <Sheet visible={visible} onClose={onClose} title="Add body scan" subtitle="Read your scale app's report, or copy the numbers in"
     footer={<Button kind="primary" icon="checkmark" onPress={save}>Save scan</Button>}>
-    <DateField label="Scan date" value={day} max={today} onChange={setDay} />
+    {canReadReports ? <Button icon="document-text-outline" onPress={readReport} disabled={reading === 'busy'}>
+      {reading === 'busy' ? 'Reading the report…' : 'Read a report (PDF or screenshot)'}</Button> : null}
+    {reading && reading !== 'busy' ? <Notice icon={reading.count ? 'checkmark-circle-outline' : 'alert-circle-outline'}
+      tone={reading.count ? colors.accent : colors.review}>
+      {[reading.count ? `Filled in ${reading.count} values from ${reading.file}. Check them against the report before saving.` : null,
+        ...reading.checks].filter(Boolean).join('\n')}
+    </Notice> : null}
+    <DateField label="Scan date" value={day} max={today} onChange={(value) => { setDay(value); setTakenAt(null); }} />
     {groups.map((group) => <View key={group} style={styles.group}>
       <T variant="caption" weight="semibold">{group.toUpperCase()}</T>
       <View style={styles.grid}>
