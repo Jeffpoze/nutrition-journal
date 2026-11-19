@@ -7,7 +7,8 @@
     "test": "node --test",
     "start": "expo start",
     "bundle": "expo export --platform android && expo export --platform ios --output-dir dist-ios",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "postinstall": "patch-package"
   },
   "keywords": [],
   "author": "",
@@ -36,11 +37,13 @@
     "expo-splash-screen": "~58.0.14",
     "expo-sqlite": "~58.0.18",
     "expo-task-manager": "~58.0.14",
+    "expo-text-extractor": "^2.0.0",
     "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-ble-plx": "^3.5.1",
     "react-native-nitro-modules": "^0.37.2",
+    "react-native-pdf-thumbnail": "^2.0.0",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-svg": "15.16.0"
   },
@@ -48,6 +51,7 @@
     "eslint": "^9.39.5",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "globals": "^17.14.0"
+    "globals": "^17.14.0",
+    "patch-package": "^8.0.1"
   }
 }

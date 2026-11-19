@@ -1,0 +1,26 @@
+diff --git a/node_modules/react-native-pdf-thumbnail/android/src/main/java/org/songsterq/pdfthumbnail/PdfThumbnailModule.kt b/node_modules/react-native-pdf-thumbnail/android/src/main/java/org/songsterq/pdfthumbnail/PdfThumbnailModule.kt
+index 9bd3c1b..12b6cdc 100644
+--- a/node_modules/react-native-pdf-thumbnail/android/src/main/java/org/songsterq/pdfthumbnail/PdfThumbnailModule.kt
++++ b/node_modules/react-native-pdf-thumbnail/android/src/main/java/org/songsterq/pdfthumbnail/PdfThumbnailModule.kt
+@@ -158,7 +158,7 @@ class PdfThumbnailModule(reactContext: ReactApplicationContext) :
+         if (pageWidth <= 0 || pageHeight <= 0) {
+           throw ThumbnailException("INVALID_FILE", "File $filePath, page $page has invalid dimensions")
+         }
+-        var scale = 1.0
++        var scale = 3.0 // NutriJournal patch: sharp enough for text recognition, still capped by maxWidth/maxHeight
+         if (maxWidth > 0) scale = min(scale, maxWidth / pageWidth)
+         if (maxHeight > 0) scale = min(scale, maxHeight / pageHeight)
+         // Same positive rounding as Math.round in JS and floor(x + 0.5) on iOS.
+diff --git a/node_modules/react-native-pdf-thumbnail/ios/PdfThumbnail.mm b/node_modules/react-native-pdf-thumbnail/ios/PdfThumbnail.mm
+index 5a73416..33de569 100644
+--- a/node_modules/react-native-pdf-thumbnail/ios/PdfThumbnail.mm
++++ b/node_modules/react-native-pdf-thumbnail/ios/PdfThumbnail.mm
+@@ -120,7 +120,7 @@ - (NSDictionary *)generatePage:(PDFPage *)pdfPage
+         @"File %@, page %ld has invalid dimensions", filePath, (long)page], nil);
+     return nil;
+   }
+-  double scale = 1;
++  double scale = 3; // NutriJournal patch: render small-point pages sharp enough for text recognition (still capped by maxWidth/maxHeight).
+   if (maxWidth > 0) scale = std::min(scale, maxWidth / pageWidth);
+   if (maxHeight > 0) scale = std::min(scale, maxHeight / pageHeight);
+   // Exactly the JS Math.round rule for positive dimensions, computed once.

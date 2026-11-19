@@ -102,7 +102,7 @@ export function WeekSummaryCard({ thisWeek, lastWeek, goals }) {
       {stat('Protein / day', week.protein == null ? '—' : `${number(week.protein)} g`, goals.protein ? `goal ${number(goals.protein)} g` : null)}
       {stat('Weight trend', week.weight ? `${week.weight.change > 0 ? '+' : week.weight.change < 0 ? '−' : '±'}${Math.abs(week.weight.change).toFixed(1)} lb` : '—',
         week.weight ? `${week.weight.end.toFixed(1)} lb now` : 'no weigh-ins')}
-      {stat('Workouts', `${week.workouts.done} of ${week.workouts.planned}`, week.walks.count ? `${week.walks.count} walks · ${week.walks.minutes} min` : 'no walks')}
+      {stat('Workouts', `${week.workouts.done} of ${week.workouts.planned}`, week.walks.count ? `${week.walks.count} ${week.walks.count === 1 ? "walk" : "walks"} · ${week.walks.minutes} min` : 'no walks')}
       {stat('Doses logged', String(week.doses), null)}
     </View>
   </Card>;
