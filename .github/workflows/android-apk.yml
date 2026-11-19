@@ -125,7 +125,7 @@ jobs:
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/app-release.apk"
           rm -rf android/app/build android/build ~/.gradle/caches
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk "$AGENT_TOOLSDIRECTORY"
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android/sdk/ndk
           df -h "$HOME"
       - name: Enable KVM
         run: |
