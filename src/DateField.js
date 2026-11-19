@@ -30,7 +30,7 @@ export function DateField({ label, value, onChange, min, max, mode = 'date' }) {
 
 export const rangeOptions = [
   { value: '7', label: '7 d' }, { value: '30', label: '30 d' }, { value: '90', label: '90 d' },
-  { value: 'all', label: 'All' }, { value: 'custom', label: 'Custom' },
+  { value: 'all', label: 'All' }, { value: 'custom', label: 'Dates' },
 ];
 
 export function RangePicker({ range, today, onPreset, onCustom }) {

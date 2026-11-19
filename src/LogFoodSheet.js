@@ -458,7 +458,7 @@ const styles = StyleSheet.create({
   actions: { gap: space.sm + 4 },
   list: { overflow: 'hidden' },
   rowWrap: { flexDirection: 'row', alignItems: 'stretch' },
-  weigh: { width: 52, alignItems: 'center', justifyContent: 'center', borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
+  weigh: { width: 52, flexGrow: 0, alignItems: 'center', justifyContent: 'center', borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.border },
   food: { flex: 1, minHeight: 60, paddingHorizontal: space.md, paddingVertical: space.sm + 2, flexDirection: 'row', alignItems: 'center',
     gap: space.sm + 4 },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: space.md },

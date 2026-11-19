@@ -39,7 +39,8 @@ function toRecord(type, sample) {
 
 const sources = (records) => [...new Set(records.map((record) => record.source))];
 
-// One weight per day: the earliest reading, since morning weigh-ins are the most comparable.
+// One weight per day: the first reading from 4 AM on, since morning weigh-ins are the most comparable. A reading
+// in the small hours (after a late night) only counts when the day has nothing later.
 // The trend is the average of the daily values in the trailing 7 days, skipping days without a reading.
 // Scales write most weigh-ins; a few typed into diet apps shouldn't move the trend. Sources with at least 15 % of
 // readings count as scales, and a day uses a scale reading whenever it has one.
@@ -54,16 +55,22 @@ function weightSeries(records) {
 }
 
 // One value per day for any body measurement (weight, body fat, lean mass) with a 7-day trend.
-// Like weight, each day prefers the earliest reading from the main measuring source.
+// Like weight, each day prefers the main measuring source, then the first reading from 4 AM on.
+const MORNING = 4;
+const beforeMorning = (record) => new Date(record.start).getHours() < MORNING;
+
 function metricSeries(records, type) {
   const weights = records.filter((record) => record.type === type);
   const scales = scaleSources(weights);
   const byDay = new Map();
   for (const record of weights) {
     const current = byDay.get(record.day);
+    const sameSource = current && scales.has(record.source) === scales.has(current.source);
+    const sameWindow = current && beforeMorning(record) === beforeMorning(current);
     const better = !current
       || (scales.has(record.source) && !scales.has(current.source))
-      || (scales.has(record.source) === scales.has(current.source) && record.start < current.start);
+      || (sameSource && beforeMorning(current) && !beforeMorning(record))
+      || (sameSource && sameWindow && record.start < current.start);
     if (better) byDay.set(record.day, record);
   }
   const days = [...byDay.keys()].sort();

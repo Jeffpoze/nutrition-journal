@@ -10,7 +10,7 @@ const sources = new Set(['manual', 'cronometer', 'summary']);
 const text = (value) => value === undefined || typeof value === 'string';
 
 function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString(), favorites = [], settings = {},
-  workouts = [], doses = [], health = [], meals = [], drinks = [], notes = [] }) {
+  workouts = [], doses = [], health = [], meals = [], drinks = [], notes = [], scans = [] }) {
   return JSON.stringify({
     app: 'nutrition-journal',
     format: FORMAT,
@@ -27,6 +27,7 @@ function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date
     meals,
     drinks,
     notes,
+    scans,
   });
 }
 
@@ -60,13 +61,13 @@ function readBackup(source) {
   }
   const settings = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings) ? data.settings : {};
   const list = (name) => (Array.isArray(data[name]) ? data[name] : []);
-  for (const name of ['workouts', 'doses', 'health', 'meals', 'drinks', 'notes']) {
+  for (const name of ['workouts', 'doses', 'health', 'meals', 'drinks', 'notes', 'scans']) {
     if (list(name).some((item) => !item || typeof item.id !== 'string' || typeof item.day !== 'string')) {
       throw new Error(`This backup has unreadable ${name}. Nothing was restored.`);
     }
   }
   return { ...data, favorites, settings, workouts: list('workouts'), doses: list('doses'), health: list('health'), meals: list('meals'),
-    drinks: list('drinks'), notes: list('notes') };
+    drinks: list('drinks'), notes: list('notes'), scans: list('scans') };
 }
 
 // Restore merges into the diary and never deletes anything local:
@@ -110,7 +111,7 @@ function restorePlan(backup, existing) {
 }
 
 // Favorites missing here are added. Settings fill in only what this phone hasn't set.
-function restoreExtras(backup, { favorites, settings, workouts = [], doses = [], meals = [], drinks = [], notes = [] }) {
+function restoreExtras(backup, { favorites, settings, workouts = [], doses = [], meals = [], drinks = [], notes = [], scans = [] }) {
   const known = new Set(favorites.map((food) => food.key));
   const ids = (items) => new Set(items.map((item) => item.id));
   const workoutIds = ids(workouts);
@@ -122,6 +123,7 @@ function restoreExtras(backup, { favorites, settings, workouts = [], doses = [],
     doses: backup.doses.filter((item) => !doseIds.has(item.id)),
     meals: (backup.meals ?? []).filter((item) => !ids(meals).has(item.id)),
     drinks: (backup.drinks ?? []).filter((item) => !ids(drinks).has(item.id)),
+    scans: (backup.scans ?? []).filter((item) => !ids(scans).has(item.id)),
     notes: (backup.notes ?? []).filter((item) => !ids(notes).has(item.id)),
     health: backup.health,
     settings: Object.fromEntries(Object.entries(backup.settings).filter(([key]) => !(key in settings))),

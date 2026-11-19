@@ -124,7 +124,7 @@ test('drinks and notes are stored, synced and removable like other records', asy
   const two = phone();
   await storage.initialize(one);
   await storage.initialize(two);
-  assert.equal(storage.schemaVersion, 7);
+  assert.equal(storage.schemaVersion, 8);
   await storage.putRecord(one, 'drinks', { id: 'd1', day: '2026-11-19', ml: 250, at: '2026-11-19T15:00:00.000Z' });
   await storage.putRecord(one, 'notes', { id: 'note-2026-11-19', day: '2026-11-19', text: 'Felt good' });
   for (const [kind, id] of [['drink', 'd1'], ['note', 'note-2026-11-19']]) {

@@ -1,7 +1,7 @@
 // "Weigh on scale": connects to your Arboleaf food scale, shows the grams live as they go up and down, and
 // hands over the weight once it's steady. Tare on the scale itself (ON/TARE) before adding food to a bowl.
 import React, { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, radius, space } from './theme';
@@ -28,7 +28,11 @@ export function ScaleWeigh({ onUse, autoStart = false }) {
           const next = readKitchen(bytes);
           if (!next) return;
           const ready = next.steady && next.grams > 0;
-          if (ready && !wasSteady.current) Haptics.selectionAsync().catch(() => {});
+          if (ready && !wasSteady.current) {
+            Haptics.selectionAsync().catch(() => {});
+            // VoiceOver and TalkBack users hear the settled weight instead of every passing number.
+            AccessibilityInfo.announceForAccessibility(`${next.grams.toFixed(1)} grams, steady`);
+          }
           wasSteady.current = ready;
           setReading(next);
         },
