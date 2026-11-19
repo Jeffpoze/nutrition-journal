@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -80,6 +80,7 @@ export default function WorkoutSheet({ session, history, onChange, onFinish, onD
     if (restLeft === 0 && !buzzed.current) {
       buzzed.current = true;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      AccessibilityInfo.announceForAccessibility('Rest done. Next exercise.');
     }
   }, [restLeft]);
   const startRest = () => { buzzed.current = false; setRest({ end: Date.now() + REST * 1000, total: REST }); setNow(Date.now()); };
