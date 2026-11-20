@@ -169,6 +169,7 @@ function readSegments(text, values) {
 function parseArboleafReport(lines) {
   const text = normalise(Array.isArray(lines) ? lines.join(' ') : String(lines));
   if (!/Body Composition Analysis/i.test(text)) {
+    if (/In-depth Report|Muscle balance|Segmental fat analysis|Other Measurements/i.test(text)) return parseInDepth(text);
     return { ok: false, values: {}, checks: ['This doesn\'t look like an Arboleaf body composition report.'] };
   }
   const values = readCore(text);
@@ -186,6 +187,74 @@ function parseArboleafReport(lines) {
     checks.push('Muscle and fat by segment couldn\'t be read reliably; they\'re left blank.');
   }
   return { ok: Object.keys(values).length > 0, takenAt: readDate(text), values, checks };
+}
+
+// The Arboleaf app's own "In-depth Report" screens (screenshots, one or several). Here every value sits next to
+// its label, so it's read by label: each body part's pounds, and the "Other Measurements" list. These screens
+// don't show weight, body fat % or the date; weight and body fat come from Apple Health, and the date is today
+// unless changed.
+const parts = [
+  ['leftArm', /Left Upper\s+Extremity/i], ['rightArm', /Right Upper\s+Extremity/i], ['trunk', /Trunk/i],
+  ['leftLeg', /Left Lower\s+Extremity/i], ['rightLeg', /Right Lower\s+Extremity/i],
+];
+
+// The first pound value in a body part's block: not a percentage, and a glued misread ("25.611") cut to one decimal.
+function partPounds(block) {
+  const cleaned = block.replace(/\d+(?:\.\d+)?\s?%/g, ' ');
+  const match = cleaned.match(/(?<![\d.])(\d{1,3}(?:\.\d+)?)/);
+  if (!match) return null;
+  const value = Math.floor(Number(match[1]) * 10) / 10;
+  return between(value, 0.5, 150) ? Number(match[1].replace(/^(\d+\.\d)\d+$/, '$1')) : null;
+}
+
+function readParts(section) {
+  if (!section) return null;
+  const found = {};
+  const positions = parts.map(([key, pattern]) => ({ key, at: section.search(pattern) })).filter((item) => item.at >= 0)
+    .sort((a, b) => a.at - b.at);
+  positions.forEach((item, index) => {
+    const end = positions[index + 1]?.at ?? section.length;
+    const value = partPounds(section.slice(item.at, end).replace(parts.find(([key]) => key === item.key)[1], ' '));
+    if (value != null) found[item.key] = value;
+  });
+  return Object.keys(found).length ? found : null;
+}
+
+function sectionBetween(text, start, ends) {
+  const at = text.search(start);
+  if (at < 0) return null;
+  const rest = text.slice(at);
+  const end = rest.slice(1).search(ends);
+  return end >= 0 ? rest.slice(0, end + 1) : rest;
+}
+
+function parseInDepth(text) {
+  const values = {};
+  const muscle = readParts(sectionBetween(text, /Muscle balance/i, /Segmental fat analysis|Other Measurements|Weight Control/i));
+  const fat = readParts(sectionBetween(text, /Segmental fat analysis/i, /Fat mass\s+Body Fat|Compared to normal|Other Measurements|Muscle balance/i));
+  if (muscle) values.segmentMuscle = muscle;
+  if (fat) values.segmentFat = fat;
+  const pick = (pattern, low, high) => {
+    const match = text.match(pattern);
+    const value = match ? num(match[1]) : null;
+    return between(value, low, high) ? value : null;
+  };
+  const found = {
+    softLeanMass: pick(/Muscle Mass\s+(\d{2,3}(?:\.\d)?)\s?lb/i, 20, 400),
+    bmr: pick(/BMR\s+(\d{3,4}(?:\.\d)?)\s?kcal/i, 500, 5000),
+    leanMass: pick(/Fat-?free Body Weight\s+(\d{2,3}(?:\.\d)?)\s?lb/i, 30, 400),
+    subcutaneousFat: pick(/Subcutaneous Fat Percentage\s+(\d{1,2}(?:\.\d)?)\s?%/i, 2, 70),
+    metabolicAge: pick(/Metabolic Age\s+(\d{2,3})(?![\d.])/i, 15, 110),
+  };
+  for (const [key, value] of Object.entries(found)) if (value != null) values[key] = value;
+  const checks = [];
+  if (!muscle && !fat && !Object.keys(found).some((key) => found[key] != null)) {
+    return { ok: false, values: {}, checks: ['No values found. Screenshot the Muscle balance, Segmental fat analysis and Other Measurements sections.'] };
+  }
+  const missingParts = [muscle ? null : 'muscle by body part', fat ? null : 'fat by body part'].filter(Boolean);
+  if (missingParts.length) checks.push(`Not on these screenshots: ${missingParts.join(' and ')}. Add the screenshot of that section too.`);
+  checks.push('These screens don\'t show the date, weight or body fat %: set the scan date; weight and body fat come from Apple Health.');
+  return { ok: true, takenAt: null, values, checks };
 }
 
 module.exports = { parseArboleafReport, normalise };
