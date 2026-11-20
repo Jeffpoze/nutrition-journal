@@ -185,7 +185,7 @@ export function BodyCompositionCard({ records, range }) {
       <T variant="caption">{current.unit} trend{first && first.day !== last.day ? ` · ${signedUnit(last.trend - first.trend, current.unit)} since ${shortDay(first.day)}` : ''}</T>
     </Row> : null}
     <WeightChart points={points} unit={current.unit} reading="reading" what={current.label} />
-    <T variant="caption">From your scale through Apple Health. Fat mass is weight × body fat from the same weigh-in. Apple Health has no type for skeletal muscle or visceral fat, so those stay in the Arboleaf app.</T>
+    <T variant="caption">From your scale through Apple Health. Fat mass is weight × body fat from the same weigh-in. Skeletal muscle, water, visceral fat and more come from body scans below.</T>
   </Card>;
 }
 
