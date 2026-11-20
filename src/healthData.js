@@ -63,7 +63,9 @@ function metricSeries(records, type) {
   const weights = records.filter((record) => record.type === type);
   const scales = scaleSources(weights);
   const byDay = new Map();
+  const counts = new Map();
   for (const record of weights) {
+    counts.set(record.day, (counts.get(record.day) ?? 0) + 1);
     const current = byDay.get(record.day);
     const sameSource = current && scales.has(record.source) === scales.has(current.source);
     const sameWindow = current && beforeMorning(record) === beforeMorning(current);
@@ -74,14 +76,18 @@ function metricSeries(records, type) {
     if (better) byDay.set(record.day, record);
   }
   const days = [...byDay.keys()].sort();
-  return days.map((day) => {
+  // The 7-day window slides forward with the days, so each day is added and dropped once.
+  let first = 0;
+  let sum = 0;
+  return days.map((day, index) => {
     const from = new Date(day + 'T12:00:00Z');
     from.setUTCDate(from.getUTCDate() - 6);
-    const window = days.filter((other) => other <= day && other >= from.toISOString().slice(0, 10));
-    const trend = window.reduce((sum, other) => sum + byDay.get(other).value, 0) / window.length;
+    const start = from.toISOString().slice(0, 10);
+    sum += byDay.get(day).value;
+    while (days[first] < start) { sum -= byDay.get(days[first]).value; first += 1; }
+    const trend = sum / (index - first + 1);
     const reading = byDay.get(day);
-    return { day, value: reading.value, trend: Math.round(trend * 10) / 10, readings: records.filter((record) =>
-      record.type === type && record.day === day).length, source: reading.source, start: reading.start };
+    return { day, value: reading.value, trend: Math.round(trend * 10) / 10, readings: counts.get(day), source: reading.source, start: reading.start };
   });
 }
 
@@ -105,8 +111,10 @@ function withFatMass(records) {
 
 // Every weigh-in, newest first, with the body fat and lean mass recorded at the same time.
 function weighIns(records, { from = '0000', to = '9999' } = {}) {
-  const near = (type, at) => records.find((record) => record.type === type
-    && Math.abs(new Date(record.start).getTime() - at) <= 10 * 60_000);
+  // Only body fat and lean mass are searched, with their times worked out once.
+  const timed = (type) => records.filter((record) => record.type === type).map((record) => ({ record, at: new Date(record.start).getTime() }));
+  const nearby = { bodyFat: timed('bodyFat'), leanMass: timed('leanMass') };
+  const near = (type, at) => nearby[type].find((item) => Math.abs(item.at - at) <= 10 * 60_000)?.record;
   return records.filter((record) => record.type === 'weight' && record.day >= from && record.day <= to)
     .sort((a, b) => (a.start < b.start ? 1 : -1))
     .map((record) => {

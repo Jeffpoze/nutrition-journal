@@ -8,12 +8,12 @@ import { Button, Chip, Field, IconButton, Notice, Row, Segmented, T, styles as u
 import { Sheet } from './components';
 import { DateField } from './DateField';
 import { cleanRoutine, dayNames, exerciseHistory, makeWalk, setsText } from './training';
-import { shortDay } from './format';
+import { clockTime, shortDay } from './format';
 
 const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Date.now().toString(36);
 const timeDate = (time) => { const [h, m] = time.split(':').map(Number); const date = new Date(); date.setHours(h, m, 0, 0); return date; };
 const timeText = (date) => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-const clock = (time) => timeDate(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const clock = (time) => clockTime(timeDate(time));
 
 export function TimeField({ label, value, onChange }) {
   const [picking, setPicking] = useState(false);

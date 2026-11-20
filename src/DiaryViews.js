@@ -7,7 +7,7 @@ import { Button, Card, Chip, Notice, Row, Segmented, T, styles as ui } from './u
 import { Sheet } from './components';
 import { estimateMacros, relaxedQueries } from './foods';
 import { searchGeneric } from './foodSearch';
-import { number, shortDay } from './format';
+import { clockTime, number, shortDay } from './format';
 
 const mealNames = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
 
@@ -73,7 +73,7 @@ export function MacroFillSheet({ visible, groups, onClose, onApply }) {
 
 export function EatingWindow({ window }) {
   if (!window || window.count < 2) return null;
-  const clock = (time) => new Date(`2000-01-01T${time}:00`).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const clock = (time) => clockTime(new Date(`2000-01-01T${time}:00`));
   return <Row style={styles.window}>
     <Ionicons name="time-outline" size={18} color={colors.secondary} />
     <T variant="caption" style={ui.grow}>{`First food ${clock(window.first)} · last ${clock(window.last)} · ${window.hours} h eating window`}</T>

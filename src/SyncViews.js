@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, space } from './theme';
 import { Button, Card, Field, Notice, Row, T, styles as ui } from './ui';
 import { Sheet } from './components';
+import { formatDate } from './format';
 
 const QR = require('qrcode/lib/core/qrcode');
 
@@ -28,7 +29,7 @@ function QRCode({ value, size = 220 }) {
   </View>;
 }
 
-const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const when = formatDate({ weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 export function SyncCard({ status, busy, syncing, onStart, onJoin, onSyncNow, onShowCode, onLeave, onErase }) {
   if (!status.configured) return <Card><T variant="caption">Sync isn't configured in this build.</T></Card>;

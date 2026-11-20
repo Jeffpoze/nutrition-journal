@@ -436,7 +436,9 @@ function Journal() {
   }
 
   const drinksToday = drinks.filter((drink) => drink.day === today);
-  const waterToday = (dailyTotals(healthRecords, 'water').get(today)?.value ?? 0) + drinksToday.reduce((sum, drink) => sum + drink.ml, 0) || null;
+  // Work over every Health sample is done once per data change, not on every tap.
+  const healthWaterToday = useMemo(() => dailyTotals(healthRecords, 'water').get(today)?.value ?? null, [healthRecords, today]);
+  const waterToday = (healthWaterToday ?? 0) + drinksToday.reduce((sum, drink) => sum + drink.ml, 0) || null;
   function addWater(ml) {
     run(async () => {
       const drink = { id: randomUUID(), day: today, ml, at: new Date().toISOString() };
@@ -678,6 +680,10 @@ function Journal() {
   }
 
   const macroGaps = useMemo(() => missingMacros(visible), [visible]);
+  const weeks = useMemo(() => (tab === 'progress' ? {
+    thisWeek: weekSummary({ days: weekOf(today), entries: visible, records: healthRecords, workouts, routine, doses }),
+    lastWeek: weekSummary({ days: weekOf(shiftDay(today, -7)), entries: visible, records: healthRecords, workouts, routine, doses }),
+  } : null), [tab, today, visible, healthRecords, workouts, routine, doses]);
   function applyMacros(updated) {
     setFilling(false);
     run(async () => {
@@ -829,7 +835,7 @@ function Journal() {
           picks={proteinPicks(recents)} dose={doseNow} workout={workoutState(routine, today, todaySession)}
           onPick={(food) => startLog(today, undefined, { food })} onTaken={takenNow} onWorkout={openWorkout} />}
         water={<WaterQuick logged={drinksToday.reduce((sum, drink) => sum + drink.ml, 0) || null}
-          fromHealth={dailyTotals(healthRecords, 'water').get(today)?.value ?? null} goal={settings.bodyGoals?.water}
+          fromHealth={healthWaterToday} goal={settings.bodyGoals?.water}
           onAdd={addWater} onUndo={undoWater} />}
         note={<DayNote note={noteFor(today)} onSave={(text) => saveNote(today, text)} />}
         body={<BodyCard day={today} records={healthRecords} doses={doses} connected={Boolean(settings.healthConnected)}
@@ -854,8 +860,7 @@ function Journal() {
           onEditRoutine: () => setEditingRoutine(true), onLogWalk: () => setWalking(true), onExercise: setExerciseView }}
         body={<>
           <WeekSummaryCard goals={goals}
-            thisWeek={weekSummary({ days: weekOf(today), entries: visible, records: healthRecords, workouts, routine, doses })}
-            lastWeek={weekSummary({ days: weekOf(shiftDay(today, -7)), entries: visible, records: healthRecords, workouts, routine, doses })} />
+            thisWeek={weeks.thisWeek} lastWeek={weeks.lastWeek} />
           <WeightCard records={healthRecords} goal={settings.bodyGoals} range={range} />
           <BodyCompositionCard records={healthRecords} range={range} />
           <BodyScansCard scans={scans} range={range} onAdd={() => setScanning(true)} />
