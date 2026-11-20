@@ -160,15 +160,29 @@ function readSegments(text, values) {
   const shape = trunkM > lLegM && lLegM > lArmM;
   const fatAgrees = values.fatMass == null || near(fatSum, values.fatMass, Math.max(4, values.fatMass * 0.12));
   if (!sides || !shape || !fatAgrees) return null;
-  return {
+  const result = {
     segmentMuscle: { leftArm: lArmM, rightArm: rArmM, trunk: trunkM, leftLeg: lLegM, rightLeg: rLegM },
     segmentFat: { leftArm: lArmF, rightArm: rArmF, trunk: trunkF, leftLeg: lLegF, rightLeg: rLegF },
   };
+  // Each pound value has its "compared to normal" % in the same order. Used only when all ten are there and
+  // muscle reads as muscle (around 100%) and fat as fat; otherwise left out.
+  const normals = [...slice.matchAll(/(?<![\d.])(\d{2,3}\.\d)%/g)].map((match) => Number(match[1])).filter((value) => between(value, 40, 600));
+  if (normals.length >= 10) {
+    const [nlArmM, nrArmM, nlArmF, nrArmF, ntrunkM, ntrunkF, nlLegM, nrLegM, nlLegF, nrLegF] = normals;
+    const muscleOk = [nlArmM, nrArmM, ntrunkM, nlLegM, nrLegM].every((value) => between(value, 50, 160));
+    if (muscleOk) {
+      const info = (byPart) => Object.fromEntries(Object.entries(byPart).map(([key, normal]) => [key, { normal }]));
+      result.segmentMuscleInfo = info({ leftArm: nlArmM, rightArm: nrArmM, trunk: ntrunkM, leftLeg: nlLegM, rightLeg: nrLegM });
+      result.segmentFatInfo = info({ leftArm: nlArmF, rightArm: nrArmF, trunk: ntrunkF, leftLeg: nlLegF, rightLeg: nrLegF });
+    }
+  }
+  return result;
 }
 
 function parseArboleafReport(lines) {
   const text = normalise(Array.isArray(lines) ? lines.join(' ') : String(lines));
   if (!/Body Composition Analysis/i.test(text)) {
+    if (/In-depth Report|Muscle balance|Segmental fat analysis|Other Measurements/i.test(text)) return parseInDepth(text);
     return { ok: false, values: {}, checks: ['This doesn\'t look like an Arboleaf body composition report.'] };
   }
   const values = readCore(text);
@@ -186,6 +200,135 @@ function parseArboleafReport(lines) {
     checks.push('Muscle and fat by segment couldn\'t be read reliably; they\'re left blank.');
   }
   return { ok: Object.keys(values).length > 0, takenAt: readDate(text), values, checks };
+}
+
+// The Arboleaf app's own "In-depth Report" screens (screenshots, one or several). Here every value sits next to
+// its label, so it's read by label: each body part's pounds, and the "Other Measurements" list. These screens
+// don't show weight, body fat % or the date; weight and body fat come from Apple Health, and the date is today
+// unless changed.
+const parts = [
+  ['leftArm', /Left Upper\s+Extremity/i], ['rightArm', /Right Upper\s+Extremity/i], ['trunk', /Trunk/i],
+  ['leftLeg', /Left Lower\s+Extremity/i], ['rightLeg', /Right Lower\s+Extremity/i],
+];
+
+// The first pound value in a body part's block: not a percentage, and a glued misread ("25.611") cut to one decimal.
+function partPounds(block) {
+  const cleaned = block.replace(/\d+(?:\.\d+)?\s?%/g, ' ');
+  const match = cleaned.match(/(?<![\d.])(\d{1,3}(?:\.\d+)?)/);
+  if (!match) return null;
+  const value = Math.floor(Number(match[1]) * 10) / 10;
+  return between(value, 0.5, 150) ? Number(match[1].replace(/^(\d+\.\d)\d+$/, '$1')) : null;
+}
+
+// Each part also shows its share of body weight (the small %) and how it compares to normal (the large one), and
+// a rating word.
+function partPercents(block) {
+  const all = [...block.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d)?)\s?%/g)].map((match) => Number(match[1]));
+  const shares = all.filter((value) => value > 0 && value < 50);
+  const normals = all.filter((value) => value >= 40 && value <= 600);
+  return { share: shares.length ? Math.min(...shares) : null, normal: normals.length ? Math.max(...normals) : null };
+}
+const partStatus = (block) => block.match(/\b(Normal|High|Low)\b/i)?.[1].replace(/^./, (c) => c.toUpperCase()) ?? null;
+
+function readParts(section) {
+  if (!section) return null;
+  const found = {};
+  const positions = parts.map(([key, pattern]) => ({ key, at: section.search(pattern) })).filter((item) => item.at >= 0)
+    .sort((a, b) => a.at - b.at);
+  positions.forEach((item, index) => {
+    const end = positions[index + 1]?.at ?? section.length;
+    const block = section.slice(item.at, end).replace(parts.find(([key]) => key === item.key)[1], ' ');
+    const value = partPounds(block);
+    if (value != null) found[item.key] = { value, ...partPercents(block), status: partStatus(block) };
+  });
+  return Object.keys(found).length ? found : null;
+}
+
+// A bullet read as a leading "1" also hits the compared-to-normal % ("• 90.2%" → "190.2%"). Left and right are
+// close to each other, so a value far from its other side that matches it once the "1" is dropped is repaired.
+const pairs = { leftArm: 'rightArm', rightArm: 'leftArm', leftLeg: 'rightLeg', rightLeg: 'leftLeg' };
+function checkNormals(found) {
+  for (const [key, part] of Object.entries(found)) {
+    const other = found[pairs[key]]?.normal;
+    if (part.normal == null || other == null) continue;
+    const close = (value) => Math.abs(value - other) / other < 0.2;
+    if (!close(part.normal) && part.normal >= 100 && close(part.normal - 100)) part.normal = Math.round((part.normal - 100) * 10) / 10;
+  }
+}
+
+// Pounds ÷ share of body weight gives the same body weight for every part. A part that disagrees was misread,
+// most often the bullet dot read as a leading "1" ("• 7.4lb" → "17.4lb"): drop that "1" if it then agrees,
+// otherwise leave the part blank rather than guess. Returns each section as pounds plus the rating details.
+function checkParts(sections) {
+  const implied = sections.flatMap((found) => Object.values(found ?? {}))
+    .filter((part) => part.share).map((part) => (part.value / part.share) * 100).sort((a, b) => a - b);
+  const weight = implied.length >= 3 ? implied[Math.floor(implied.length / 2)] : null;
+  const agrees = (value, share) => Math.abs((value / share) * 100 - weight) / weight < 0.06;
+  let repaired = false;
+  const results = sections.map((found) => {
+    if (!found) return { pounds: null, info: null };
+    checkNormals(found);
+    const pounds = {};
+    const info = {};
+    for (const [key, { value, share, normal, status }] of Object.entries(found)) {
+      let kept = value;
+      if (weight && share && !agrees(value, share)) {
+        const fixed = /^1\d/.test(String(value)) ? Number(String(value).slice(1)) : null;
+        kept = fixed && agrees(fixed, share) ? fixed : null;
+        repaired = true;
+      }
+      if (kept == null) continue;
+      pounds[key] = kept;
+      const details = Object.fromEntries(Object.entries({ status, normal, share }).filter(([, item]) => item != null));
+      if (Object.keys(details).length) info[key] = details;
+    }
+    return { pounds: Object.keys(pounds).length ? pounds : null, info: Object.keys(info).length ? info : null };
+  });
+  return { results, repaired };
+}
+
+function sectionBetween(text, start, ends) {
+  const at = text.search(start);
+  if (at < 0) return null;
+  const rest = text.slice(at);
+  const end = rest.slice(1).search(ends);
+  return end >= 0 ? rest.slice(0, end + 1) : rest;
+}
+
+function parseInDepth(text) {
+  const values = {};
+  const { results: [muscleRead, fatRead], repaired } = checkParts([
+    readParts(sectionBetween(text, /Muscle balance/i, /Segmental fat analysis|Other Measurements|Weight Control/i)),
+    readParts(sectionBetween(text, /Segmental fat analysis/i, /Fat mass\s+Body Fat|Compared to normal|Other Measurements|Muscle balance/i)),
+  ]);
+  const muscle = muscleRead.pounds;
+  const fat = fatRead.pounds;
+  if (muscle) values.segmentMuscle = muscle;
+  if (fat) values.segmentFat = fat;
+  if (muscleRead.info) values.segmentMuscleInfo = muscleRead.info;
+  if (fatRead.info) values.segmentFatInfo = fatRead.info;
+  const pick = (pattern, low, high) => {
+    const match = text.match(pattern);
+    const value = match ? num(match[1]) : null;
+    return between(value, low, high) ? value : null;
+  };
+  const found = {
+    softLeanMass: pick(/Muscle Mass\s+(\d{2,3}(?:\.\d)?)\s?lb/i, 20, 400),
+    bmr: pick(/BMR\s+(\d{3,4}(?:\.\d)?)\s?kcal/i, 500, 5000),
+    leanMass: pick(/Fat-?free Body Weight\s+(\d{2,3}(?:\.\d)?)\s?lb/i, 30, 400),
+    subcutaneousFat: pick(/Subcutaneous Fat Percentage\s+(\d{1,2}(?:\.\d)?)\s?%/i, 2, 70),
+    metabolicAge: pick(/Metabolic Age\s+(\d{2,3})(?![\d.])/i, 15, 110),
+  };
+  for (const [key, value] of Object.entries(found)) if (value != null) values[key] = value;
+  const checks = [];
+  if (!muscle && !fat && !Object.keys(found).some((key) => found[key] != null)) {
+    return { ok: false, values: {}, checks: ['No values found. Screenshot the Muscle balance, Segmental fat analysis and Other Measurements sections.'] };
+  }
+  const missingParts = [muscle ? null : 'muscle by body part', fat ? null : 'fat by body part'].filter(Boolean);
+  if (missingParts.length) checks.push(`Not on these screenshots: ${missingParts.join(' and ')}. Add the screenshot of that section too.`);
+  if (repaired) checks.push('A body part value didn\'t match its % of body weight and was corrected or left blank: check the arms, trunk and legs.');
+  checks.push('These screens don\'t show the date, weight or body fat %: set the scan date; weight and body fat come from Apple Health.');
+  return { ok: true, takenAt: null, values, checks };
 }
 
 module.exports = { parseArboleafReport, normalise };

@@ -10,7 +10,7 @@ import { BodyMap } from './BodyMap';
 import { DateField } from './DateField';
 import { cleanScan, scanChange, scanFields, scanSeries, segments } from './scans';
 import { shortDay } from './format';
-import { canReadReports, pickAndReadReport } from './reportReader';
+import { canReadReports, pickAndReadReport, pickAndReadScreenshots } from './reportReader';
 
 const localDayOf = (iso) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
 
@@ -63,7 +63,7 @@ export function BodyScansCard({ scans, range, onAdd }) {
       </> : null}
       <T variant="caption">Values come from your scale app's report, exactly as written. NutriJournal doesn't estimate them.</T>
     </> : <Notice icon="information-circle-outline" tone={colors.secondary}>
-      In the Arboleaf app, save a weigh-in's report as a PDF (or take a screenshot), then tap Add › Read a report. Weight, body fat and lean mass still arrive through Apple Health on their own.
+      In the Arboleaf app, screenshot a weigh-in's In-depth Report (or save it as a PDF), then tap Add and pick the screenshots. Weight, body fat and lean mass still arrive through Apple Health on their own.
     </Notice>}
   </Card>;
 }
@@ -74,31 +74,34 @@ export function ScanSheet({ visible, today, onClose, onSave }) {
   const [error, setError] = useState('');
   const [reading, setReading] = useState(null); // null · 'busy' · { file, checks }
   const [takenAt, setTakenAt] = useState(null);
-  useEffect(() => { if (visible) { setForm({}); setDay(today); setError(''); setReading(null); setTakenAt(null); } }, [visible]);
+  const [details, setDetails] = useState({});
+  useEffect(() => { if (visible) { setForm({}); setDay(today); setError(''); setReading(null); setTakenAt(null); setDetails({}); } }, [visible]);
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
   function save() {
     try {
       const when = takenAt && takenAt.slice(0, 10) <= today ? takenAt : new Date(day + 'T12:00:00').toISOString();
       onSave(cleanScan(form, { id: 'scan-' + Date.now().toString(36), takenAt: when,
-        source: reading?.file ? 'Arboleaf report' : 'Entered from report' }));
+        source: reading?.file ? 'Arboleaf report' : 'Entered from report', details }));
     } catch (problem) { setError(problem.message); }
   }
 
   // Fills the form from a report; every value stays editable and nothing is saved until Save.
-  async function readReport() {
+  async function readReport(pick = pickAndReadReport) {
     setError('');
     setReading('busy');
     try {
-      const result = await pickAndReadReport();
+      const result = await pick();
       if (!result) { setReading(null); return; }
       if (!result.ok) { setReading({ file: result.file, checks: result.checks }); return; }
       const next = {};
       for (const [key, value] of Object.entries(result.values)) {
+        if (key === 'segmentMuscleInfo' || key === 'segmentFatInfo') continue;
         if (key === 'segmentMuscle' || key === 'segmentFat') {
           for (const [segment, amount] of Object.entries(value)) if (amount != null) next[`${key === 'segmentMuscle' ? 'muscle' : 'fat'}.${segment}`] = String(amount);
         } else if (value != null) next[key] = String(value);
       }
       setForm(next);
+      setDetails({ segmentMuscleInfo: result.values.segmentMuscleInfo, segmentFatInfo: result.values.segmentFatInfo });
       if (result.takenAt) { setTakenAt(result.takenAt); setDay(localDayOf(result.takenAt)); }
       setReading({ file: result.file, checks: result.checks, count: Object.keys(next).length });
     } catch (problem) {
@@ -109,8 +112,12 @@ export function ScanSheet({ visible, today, onClose, onSave }) {
   const groups = [...new Set(scanFields.map((field) => field.group))];
   return <Sheet visible={visible} onClose={onClose} title="Add body scan" subtitle="Read your scale app's report, or copy the numbers in"
     footer={<Button kind="primary" icon="checkmark" onPress={save}>Save scan</Button>}>
-    {canReadReports ? <Button icon="document-text-outline" onPress={readReport} disabled={reading === 'busy'}>
-      {reading === 'busy' ? 'Reading the report…' : 'Read a report (PDF or screenshot)'}</Button> : null}
+    {canReadReports ? (reading === 'busy' ? <Notice icon="hourglass-outline" tone={colors.accent}>Reading the report…</Notice>
+      : <View style={styles.readRow}>
+        <View style={ui.grow}><Button icon="images-outline" onPress={() => readReport(pickAndReadScreenshots)}>Screenshots</Button></View>
+        <View style={ui.grow}><Button icon="document-text-outline" onPress={() => readReport(pickAndReadReport)}>PDF report</Button></View>
+      </View>) : null}
+    {canReadReports && !reading ? <T variant="caption">Read the Arboleaf report: pick its In-depth Report screenshots from Photos (up to 6), or its PDF from Files.</T> : null}
     {reading && reading !== 'busy' ? <Notice icon={reading.count ? 'checkmark-circle-outline' : 'alert-circle-outline'}
       tone={reading.count ? colors.accent : colors.review}>
       {[reading.count ? `Filled in ${reading.count} values from ${reading.file}. Check them against the report before saving.` : null,
@@ -141,6 +148,7 @@ export function ScanSheet({ visible, today, onClose, onSave }) {
 const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.sm },
   cell: { width: '50%', paddingRight: space.sm, gap: 2 },
+  readRow: { flexDirection: 'row', gap: space.sm },
   group: { gap: space.sm, padding: space.sm + 4, borderRadius: radius.control, backgroundColor: colors.elevated },
   tabular: { fontVariant: ['tabular-nums'] },
 });

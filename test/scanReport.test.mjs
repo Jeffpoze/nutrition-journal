@@ -49,3 +49,37 @@ test('something that is not a report is refused politely', () => {
   assert.equal(result.ok, false);
   assert.match(result.checks[0], /doesn't look like an Arboleaf/);
 });
+
+test('screenshots of the app\'s In-depth Report are read by label, misreads included', () => {
+  // Synthetic values, in the order and with the misreads text recognition returns for these screens.
+  const shots = [
+    '12:14', 'In-depth Report', 'Weight Control', 'Normal weight', '180lb', '-12.4b', 'Muscle balance', 'Details',
+    'Left Upper', 'Extremity', 'Normal', '• 7.1lb', '• 3.5%', '190.2%', 'Right Upper', 'Extremity', 'Normal', '| 91.5%', '7.3lb', '3.6%',
+    'Trunk', 'Low', '• 58.01b', '• 27.6%', '87.6%', 'Left Lower', 'Extremity', 'Normal', '• 22.01b', '• 10.4%', '1 95.4%',
+    'Right Lower', 'Extremity', 'Normal', '• 96.6% • 22.311', '• 10.5%',
+    'In-depth Report', 'Segmental fat analysis', 'Left Upper', 'Extremity', 'High', '• 3.51b', '• 241.4%', '• 1.6%',
+    'Right Upper', 'Extremity', 'High', '• 251.7%', '3.7lb', '• 1.7%', 'Trunk', 'High', '• 24.21b', '• 11.8%', '238.5%',
+    'Left Lower', 'Extremity', 'High', '• 6.21b', '• 3.1%', '| 156.3%', 'Right Lower', 'Extremity', 'High', '• 157.7% • 6.4', 'b', '• 3.1%',
+    '• Fat mass', '• Body Fat', '• Compared to normal', 'Other Measurements', 'Muscle Mass', '143.11b', 'Muscle Mass Percentage', '73.5%',
+    'BMR', '1850kcal', 'Fat-free Body Weight', '150.21b', 'Subcutaneous Fat Percentage', '18.6%', 'Metabolic Age', '47',
+  ];
+  const { ok, takenAt, values, checks } = parseArboleafReport(shots);
+  assert.equal(ok, true);
+  assert.equal(takenAt, null, 'these screens carry no date');
+  assert.deepEqual(values.segmentMuscle, { leftArm: 7.1, rightArm: 7.3, trunk: 58, leftLeg: 22, rightLeg: 22.3 });
+  assert.deepEqual(values.segmentFat, { leftArm: 3.5, rightArm: 3.7, trunk: 24.2, leftLeg: 6.2, rightLeg: 6.4 });
+  assert.deepEqual([values.softLeanMass, values.bmr, values.leanMass, values.subcutaneousFat, values.metabolicAge], [143.1, 1850, 150.2, 18.6, 47]);
+  assert.equal(values.weight, undefined, 'weight isn\'t on these screens, so it isn\'t guessed');
+  assert.deepEqual(values.segmentMuscleInfo.trunk, { status: 'Low', normal: 87.6, share: 27.6 });
+  assert.deepEqual(values.segmentMuscleInfo.leftArm, { status: 'Normal', normal: 90.2, share: 3.5 }, 'a bullet read as 1 is dropped from 190.2%');
+  assert.deepEqual(values.segmentFatInfo.rightLeg, { status: 'High', normal: 157.7, share: 3.1 });
+  assert.ok(checks.some((check) => /scan date/.test(check)));
+
+  // The bullet dot read as a leading 1 ("• 6.2lb" → "16.2lb") doesn't match that part's % of body weight: it's repaired.
+  const misread = parseArboleafReport(shots.map((line) => (line === '• 6.21b' ? '16.2lb' : line)));
+  assert.equal(misread.values.segmentFat.leftLeg, 6.2);
+  assert.ok(misread.checks.some((check) => /% of body weight/.test(check)));
+  // A misread that can't be repaired is left blank, not guessed.
+  const unknown = parseArboleafReport(shots.map((line) => (line === '• 6.21b' ? '9.9lb' : line)));
+  assert.equal(unknown.values.segmentFat.leftLeg, undefined);
+});

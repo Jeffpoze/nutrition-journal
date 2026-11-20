@@ -40,3 +40,12 @@ test('backups carry drinks, notes and scans, and a restore adds only what is mis
   const extras = backup.restoreExtras(read, { favorites: [], settings: {}, drinks, notes: [], scans: [] });
   assert.deepEqual([extras.drinks.length, extras.notes.length, extras.scans.length], [0, 1, 1]);
 });
+
+test('a scan keeps the report\'s rating for each part it has a value for, and nothing it didn\'t print', () => {
+  const scan = scans.cleanScan({ 'muscle.trunk': '65.8', 'fat.trunk': '28.4' }, { id: 's', takenAt: '2026-11-20T12:00:00.000Z', details: {
+    segmentMuscleInfo: { trunk: { status: 'Low', normal: 88.6, share: 29.6 }, leftArm: { status: 'Normal' } },
+    segmentFatInfo: { trunk: { status: 'Sky high', normal: 258.5 } },
+  } });
+  assert.deepEqual(scan.segmentMuscleInfo, { trunk: { status: 'Low', normal: 88.6, share: 29.6 } });
+  assert.deepEqual(scan.segmentFatInfo, { trunk: { normal: 258.5 } });
+});
