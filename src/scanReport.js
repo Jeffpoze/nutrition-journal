@@ -207,6 +207,12 @@ function partPounds(block) {
   return between(value, 0.5, 150) ? Number(match[1].replace(/^(\d+\.\d)\d+$/, '$1')) : null;
 }
 
+// Each part also shows its share of body weight (the small %; the large one is "compared to normal").
+function partShare(block) {
+  const shares = [...block.matchAll(/(?<![\d.])(\d{1,2}(?:\.\d)?)\s?%/g)].map((match) => Number(match[1])).filter((value) => value > 0 && value < 50);
+  return shares.length ? Math.min(...shares) : null;
+}
+
 function readParts(section) {
   if (!section) return null;
   const found = {};
@@ -214,10 +220,34 @@ function readParts(section) {
     .sort((a, b) => a.at - b.at);
   positions.forEach((item, index) => {
     const end = positions[index + 1]?.at ?? section.length;
-    const value = partPounds(section.slice(item.at, end).replace(parts.find(([key]) => key === item.key)[1], ' '));
-    if (value != null) found[item.key] = value;
+    const block = section.slice(item.at, end).replace(parts.find(([key]) => key === item.key)[1], ' ');
+    const value = partPounds(block);
+    if (value != null) found[item.key] = { value, share: partShare(block) };
   });
   return Object.keys(found).length ? found : null;
+}
+
+// Pounds ÷ share of body weight gives the same body weight for every part. A part that disagrees was misread,
+// most often the bullet dot read as a leading "1" ("• 7.4lb" → "17.4lb"): drop that "1" if it then agrees,
+// otherwise leave the part blank rather than guess.
+function checkParts(sections) {
+  const implied = sections.flatMap((found) => Object.values(found ?? {}))
+    .filter((part) => part.share).map((part) => (part.value / part.share) * 100).sort((a, b) => a - b);
+  const weight = implied.length >= 3 ? implied[Math.floor(implied.length / 2)] : null;
+  const agrees = (value, share) => Math.abs((value / share) * 100 - weight) / weight < 0.06;
+  let repaired = false;
+  const results = sections.map((found) => {
+    if (!found) return null;
+    const out = {};
+    for (const [key, { value, share }] of Object.entries(found)) {
+      if (!weight || !share || agrees(value, share)) { out[key] = value; continue; }
+      const fixed = /^1\d/.test(String(value)) ? Number(String(value).slice(1)) : null;
+      if (fixed && agrees(fixed, share)) out[key] = fixed;
+      repaired = true;
+    }
+    return Object.keys(out).length ? out : null;
+  });
+  return { results, repaired };
 }
 
 function sectionBetween(text, start, ends) {
@@ -230,8 +260,10 @@ function sectionBetween(text, start, ends) {
 
 function parseInDepth(text) {
   const values = {};
-  const muscle = readParts(sectionBetween(text, /Muscle balance/i, /Segmental fat analysis|Other Measurements|Weight Control/i));
-  const fat = readParts(sectionBetween(text, /Segmental fat analysis/i, /Fat mass\s+Body Fat|Compared to normal|Other Measurements|Muscle balance/i));
+  const { results: [muscle, fat], repaired } = checkParts([
+    readParts(sectionBetween(text, /Muscle balance/i, /Segmental fat analysis|Other Measurements|Weight Control/i)),
+    readParts(sectionBetween(text, /Segmental fat analysis/i, /Fat mass\s+Body Fat|Compared to normal|Other Measurements|Muscle balance/i)),
+  ]);
   if (muscle) values.segmentMuscle = muscle;
   if (fat) values.segmentFat = fat;
   const pick = (pattern, low, high) => {
@@ -253,6 +285,7 @@ function parseInDepth(text) {
   }
   const missingParts = [muscle ? null : 'muscle by body part', fat ? null : 'fat by body part'].filter(Boolean);
   if (missingParts.length) checks.push(`Not on these screenshots: ${missingParts.join(' and ')}. Add the screenshot of that section too.`);
+  if (repaired) checks.push('A body part value didn\'t match its % of body weight and was corrected or left blank: check the arms, trunk and legs.');
   checks.push('These screens don\'t show the date, weight or body fat %: set the scan date; weight and body fat come from Apple Health.');
   return { ok: true, takenAt: null, values, checks };
 }

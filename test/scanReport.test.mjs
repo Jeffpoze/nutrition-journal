@@ -71,4 +71,12 @@ test('screenshots of the app\'s In-depth Report are read by label, misreads incl
   assert.deepEqual([values.softLeanMass, values.bmr, values.leanMass, values.subcutaneousFat, values.metabolicAge], [143.1, 1850, 150.2, 18.6, 47]);
   assert.equal(values.weight, undefined, 'weight isn\'t on these screens, so it isn\'t guessed');
   assert.ok(checks.some((check) => /scan date/.test(check)));
+
+  // The bullet dot read as a leading 1 ("• 6.2lb" → "16.2lb") doesn't match that part's % of body weight: it's repaired.
+  const misread = parseArboleafReport(shots.map((line) => (line === '• 6.21b' ? '16.2lb' : line)));
+  assert.equal(misread.values.segmentFat.leftLeg, 6.2);
+  assert.ok(misread.checks.some((check) => /% of body weight/.test(check)));
+  // A misread that can't be repaired is left blank, not guessed.
+  const unknown = parseArboleafReport(shots.map((line) => (line === '• 6.21b' ? '9.9lb' : line)));
+  assert.equal(unknown.values.segmentFat.leftLeg, undefined);
 });
