@@ -10,11 +10,11 @@ import { WeightChart } from './charts';
 import { TimeField } from './TrainingViews';
 import { doseStatus, scheduleText } from './doses';
 import { dailyTotals, latest, metricSeries, scaleSources, sleepByNight, weighIns, weightGoal, weightSeries, withFatMass } from './healthData';
-import { number, shortDay } from './format';
+import { clockTime, formatDate, number, shortDay } from './format';
 
 const hours = (minutes) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
 const daysAgo = (iso) => Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
-const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const when = formatDate({ weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 function Metric({ icon, tone = colors.accent, label, value, unit, detail }) {
   return <View style={styles.metric}>
@@ -30,6 +30,13 @@ function Metric({ icon, tone = colors.accent, label, value, unit, detail }) {
 
 // Today: the latest weight with its trend, today's water and steps, last night's sleep, and the last dose.
 export function BodyCard({ day, records, doses, connected, supported, copied, onConnect, onLogDose }) {
+  // Worked out once per data change: these walk every Health sample.
+  const { series, water, steps, sleep } = useMemo(() => ({
+    series: weightSeries(records),
+    water: dailyTotals(records, 'water').get(day),
+    steps: dailyTotals(records, 'steps', { dedupeSources: true }).get(day),
+    sleep: sleepByNight(records).get(day),
+  }), [records, day]);
   if (supported && !connected) {
     return <Press onPress={onConnect} label="Connect Apple Health" style={styles.connect}>
       <Ionicons name="heart-outline" size={22} color={colors.accent} />
@@ -40,12 +47,8 @@ export function BodyCard({ day, records, doses, connected, supported, copied, on
       <Ionicons name="chevron-forward" size={18} color={colors.secondary} />
     </Press>;
   }
-  const series = weightSeries(records);
   const last = series[series.length - 1];
   const weekAgo = last && series.filter((item) => item.day <= shiftBack(last.day, 7)).pop();
-  const water = dailyTotals(records, 'water').get(day);
-  const steps = dailyTotals(records, 'steps', { dedupeSources: true }).get(day);
-  const sleep = sleepByNight(records).get(day);
   const dose = doses[0];
   if (!records.length && !dose && !supported) return null;
   return <Card>
@@ -82,13 +85,14 @@ function shiftBack(day, count) {
 // Progress: weight trend with the selection rule visible, goal distance, and recent raw weigh-ins.
 export function WeightCard({ records, goal, range }) {
   const [listing, setListing] = useState(false);
-  const series = weightSeries(records);
+  const weights = useMemo(() => records.filter((record) => record.type === 'weight'), [records]);
+  const series = useMemo(() => weightSeries(weights), [weights]);
+  const scaleNames = useMemo(() => [...scaleSources(weights)].join(', '), [weights]);
   const points = series.filter((point) => point.day >= range.from && point.day <= range.to);
-  const inRange = records.filter((record) => record.type === 'weight' && record.day >= range.from && record.day <= range.to).length;
+  const inRange = weights.filter((record) => record.day >= range.from && record.day <= range.to).length;
   const last = series[series.length - 1];
   const start = points[0];
   const progress = weightGoal(series, goal);
-  const scaleNames = [...scaleSources(records.filter((record) => record.type === 'weight'))].join(', ');
   return <Card>
     <Row>
       <Ionicons name="scale-outline" size={22} color={colors.accent} />
@@ -123,7 +127,7 @@ export function WeightCard({ records, goal, range }) {
   </Card>;
 }
 
-const clock = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const clock = clockTime;
 
 // Every reading, morning and evening, grouped by day, with body fat and lean mass from the same weigh-in.
 function WeighInsSheet({ visible, records, range, onClose }) {
@@ -300,7 +304,8 @@ export function DoseSheet({ visible, last, onClose, onSave }) {
 // Settings: connection state, last sync, and what each type brought in, with its sources.
 export function HealthSettings({ supported, connected, lastSync, records, errors, busy, onConnect, onSync, onDisconnect, copied }) {
   // On the Pixel, the newest synced sample shows how fresh the iPhone's Apple Health data is.
-  const freshest = supported ? null : records.reduce((max, record) => (record.end ?? record.start ?? '') > max ? (record.end ?? record.start) : max, '');
+  const freshest = useMemo(() => (supported ? null
+    : records.reduce((max, record) => ((record.end ?? record.start ?? '') > max ? (record.end ?? record.start) : max), '')), [records, supported]);
   const stale = freshest && Date.now() - new Date(freshest).getTime() > 2 * 86_400_000;
   if (!supported) return <Card>
     <Row>
