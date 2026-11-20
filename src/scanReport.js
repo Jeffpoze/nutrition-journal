@@ -160,10 +160,23 @@ function readSegments(text, values) {
   const shape = trunkM > lLegM && lLegM > lArmM;
   const fatAgrees = values.fatMass == null || near(fatSum, values.fatMass, Math.max(4, values.fatMass * 0.12));
   if (!sides || !shape || !fatAgrees) return null;
-  return {
+  const result = {
     segmentMuscle: { leftArm: lArmM, rightArm: rArmM, trunk: trunkM, leftLeg: lLegM, rightLeg: rLegM },
     segmentFat: { leftArm: lArmF, rightArm: rArmF, trunk: trunkF, leftLeg: lLegF, rightLeg: rLegF },
   };
+  // Each pound value has its "compared to normal" % in the same order. Used only when all ten are there and
+  // muscle reads as muscle (around 100%) and fat as fat; otherwise left out.
+  const normals = [...slice.matchAll(/(?<![\d.])(\d{2,3}\.\d)%/g)].map((match) => Number(match[1])).filter((value) => between(value, 40, 600));
+  if (normals.length >= 10) {
+    const [nlArmM, nrArmM, nlArmF, nrArmF, ntrunkM, ntrunkF, nlLegM, nrLegM, nlLegF, nrLegF] = normals;
+    const muscleOk = [nlArmM, nrArmM, ntrunkM, nlLegM, nrLegM].every((value) => between(value, 50, 160));
+    if (muscleOk) {
+      const info = (byPart) => Object.fromEntries(Object.entries(byPart).map(([key, normal]) => [key, { normal }]));
+      result.segmentMuscleInfo = info({ leftArm: nlArmM, rightArm: nrArmM, trunk: ntrunkM, leftLeg: nlLegM, rightLeg: nrLegM });
+      result.segmentFatInfo = info({ leftArm: nlArmF, rightArm: nrArmF, trunk: ntrunkF, leftLeg: nlLegF, rightLeg: nrLegF });
+    }
+  }
+  return result;
 }
 
 function parseArboleafReport(lines) {
@@ -207,11 +220,15 @@ function partPounds(block) {
   return between(value, 0.5, 150) ? Number(match[1].replace(/^(\d+\.\d)\d+$/, '$1')) : null;
 }
 
-// Each part also shows its share of body weight (the small %; the large one is "compared to normal").
-function partShare(block) {
-  const shares = [...block.matchAll(/(?<![\d.])(\d{1,2}(?:\.\d)?)\s?%/g)].map((match) => Number(match[1])).filter((value) => value > 0 && value < 50);
-  return shares.length ? Math.min(...shares) : null;
+// Each part also shows its share of body weight (the small %) and how it compares to normal (the large one), and
+// a rating word.
+function partPercents(block) {
+  const all = [...block.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d)?)\s?%/g)].map((match) => Number(match[1]));
+  const shares = all.filter((value) => value > 0 && value < 50);
+  const normals = all.filter((value) => value >= 40 && value <= 600);
+  return { share: shares.length ? Math.min(...shares) : null, normal: normals.length ? Math.max(...normals) : null };
 }
+const partStatus = (block) => block.match(/\b(Normal|High|Low)\b/i)?.[1].replace(/^./, (c) => c.toUpperCase()) ?? null;
 
 function readParts(section) {
   if (!section) return null;
@@ -222,14 +239,26 @@ function readParts(section) {
     const end = positions[index + 1]?.at ?? section.length;
     const block = section.slice(item.at, end).replace(parts.find(([key]) => key === item.key)[1], ' ');
     const value = partPounds(block);
-    if (value != null) found[item.key] = { value, share: partShare(block) };
+    if (value != null) found[item.key] = { value, ...partPercents(block), status: partStatus(block) };
   });
   return Object.keys(found).length ? found : null;
 }
 
+// A bullet read as a leading "1" also hits the compared-to-normal % ("• 90.2%" → "190.2%"). Left and right are
+// close to each other, so a value far from its other side that matches it once the "1" is dropped is repaired.
+const pairs = { leftArm: 'rightArm', rightArm: 'leftArm', leftLeg: 'rightLeg', rightLeg: 'leftLeg' };
+function checkNormals(found) {
+  for (const [key, part] of Object.entries(found)) {
+    const other = found[pairs[key]]?.normal;
+    if (part.normal == null || other == null) continue;
+    const close = (value) => Math.abs(value - other) / other < 0.2;
+    if (!close(part.normal) && part.normal >= 100 && close(part.normal - 100)) part.normal = Math.round((part.normal - 100) * 10) / 10;
+  }
+}
+
 // Pounds ÷ share of body weight gives the same body weight for every part. A part that disagrees was misread,
 // most often the bullet dot read as a leading "1" ("• 7.4lb" → "17.4lb"): drop that "1" if it then agrees,
-// otherwise leave the part blank rather than guess.
+// otherwise leave the part blank rather than guess. Returns each section as pounds plus the rating details.
 function checkParts(sections) {
   const implied = sections.flatMap((found) => Object.values(found ?? {}))
     .filter((part) => part.share).map((part) => (part.value / part.share) * 100).sort((a, b) => a - b);
@@ -237,15 +266,23 @@ function checkParts(sections) {
   const agrees = (value, share) => Math.abs((value / share) * 100 - weight) / weight < 0.06;
   let repaired = false;
   const results = sections.map((found) => {
-    if (!found) return null;
-    const out = {};
-    for (const [key, { value, share }] of Object.entries(found)) {
-      if (!weight || !share || agrees(value, share)) { out[key] = value; continue; }
-      const fixed = /^1\d/.test(String(value)) ? Number(String(value).slice(1)) : null;
-      if (fixed && agrees(fixed, share)) out[key] = fixed;
-      repaired = true;
+    if (!found) return { pounds: null, info: null };
+    checkNormals(found);
+    const pounds = {};
+    const info = {};
+    for (const [key, { value, share, normal, status }] of Object.entries(found)) {
+      let kept = value;
+      if (weight && share && !agrees(value, share)) {
+        const fixed = /^1\d/.test(String(value)) ? Number(String(value).slice(1)) : null;
+        kept = fixed && agrees(fixed, share) ? fixed : null;
+        repaired = true;
+      }
+      if (kept == null) continue;
+      pounds[key] = kept;
+      const details = Object.fromEntries(Object.entries({ status, normal, share }).filter(([, item]) => item != null));
+      if (Object.keys(details).length) info[key] = details;
     }
-    return Object.keys(out).length ? out : null;
+    return { pounds: Object.keys(pounds).length ? pounds : null, info: Object.keys(info).length ? info : null };
   });
   return { results, repaired };
 }
@@ -260,12 +297,16 @@ function sectionBetween(text, start, ends) {
 
 function parseInDepth(text) {
   const values = {};
-  const { results: [muscle, fat], repaired } = checkParts([
+  const { results: [muscleRead, fatRead], repaired } = checkParts([
     readParts(sectionBetween(text, /Muscle balance/i, /Segmental fat analysis|Other Measurements|Weight Control/i)),
     readParts(sectionBetween(text, /Segmental fat analysis/i, /Fat mass\s+Body Fat|Compared to normal|Other Measurements|Muscle balance/i)),
   ]);
+  const muscle = muscleRead.pounds;
+  const fat = fatRead.pounds;
   if (muscle) values.segmentMuscle = muscle;
   if (fat) values.segmentFat = fat;
+  if (muscleRead.info) values.segmentMuscleInfo = muscleRead.info;
+  if (fatRead.info) values.segmentFatInfo = fatRead.info;
   const pick = (pattern, low, high) => {
     const match = text.match(pattern);
     const value = match ? num(match[1]) : null;

@@ -33,7 +33,7 @@ const number = (value) => {
 };
 
 // Turns the entry form into a scan, or throws a readable error. Blank fields stay unknown.
-function cleanScan(form, { id, takenAt, source = 'Entered by hand' }) {
+function cleanScan(form, { id, takenAt, source = 'Entered by hand', details = {} }) {
   const scan = { id, day: localDay(takenAt), takenAt, source };
   for (const field of scanFields) {
     const value = number(form[field.key]);
@@ -54,6 +54,20 @@ function cleanScan(form, { id, takenAt, source = 'Entered by hand' }) {
     if (Object.keys(values).length) scan[kind === 'muscle' ? 'segmentMuscle' : 'segmentFat'] = values;
   }
   if (Object.keys(scan).length <= 4) throw new Error('Enter at least one value from the report.');
+  // The report's rating for each part (Normal/High/Low, % compared to normal, % of body), kept for parts that
+  // have a value. Only what the report printed; nothing is worked out here.
+  for (const [field, infoField] of [['segmentMuscle', 'segmentMuscleInfo'], ['segmentFat', 'segmentFatInfo']]) {
+    const info = {};
+    for (const [key, item] of Object.entries(details[infoField] ?? {})) {
+      if (scan[field]?.[key] == null) continue;
+      const kept = {};
+      if (['Normal', 'High', 'Low'].includes(item.status)) kept.status = item.status;
+      if (Number.isFinite(item.normal) && item.normal > 0 && item.normal < 1000) kept.normal = item.normal;
+      if (Number.isFinite(item.share) && item.share > 0 && item.share < 100) kept.share = item.share;
+      if (Object.keys(kept).length) info[key] = kept;
+    }
+    if (Object.keys(info).length) scan[infoField] = info;
+  }
   return scan;
 }
 

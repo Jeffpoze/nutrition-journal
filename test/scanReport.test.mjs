@@ -70,6 +70,9 @@ test('screenshots of the app\'s In-depth Report are read by label, misreads incl
   assert.deepEqual(values.segmentFat, { leftArm: 3.5, rightArm: 3.7, trunk: 24.2, leftLeg: 6.2, rightLeg: 6.4 });
   assert.deepEqual([values.softLeanMass, values.bmr, values.leanMass, values.subcutaneousFat, values.metabolicAge], [143.1, 1850, 150.2, 18.6, 47]);
   assert.equal(values.weight, undefined, 'weight isn\'t on these screens, so it isn\'t guessed');
+  assert.deepEqual(values.segmentMuscleInfo.trunk, { status: 'Low', normal: 87.6, share: 27.6 });
+  assert.deepEqual(values.segmentMuscleInfo.leftArm, { status: 'Normal', normal: 90.2, share: 3.5 }, 'a bullet read as 1 is dropped from 190.2%');
+  assert.deepEqual(values.segmentFatInfo.rightLeg, { status: 'High', normal: 157.7, share: 3.1 });
   assert.ok(checks.some((check) => /scan date/.test(check)));
 
   // The bullet dot read as a leading 1 ("• 6.2lb" → "16.2lb") doesn't match that part's % of body weight: it's repaired.

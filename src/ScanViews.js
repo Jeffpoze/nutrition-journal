@@ -74,13 +74,14 @@ export function ScanSheet({ visible, today, onClose, onSave }) {
   const [error, setError] = useState('');
   const [reading, setReading] = useState(null); // null · 'busy' · { file, checks }
   const [takenAt, setTakenAt] = useState(null);
-  useEffect(() => { if (visible) { setForm({}); setDay(today); setError(''); setReading(null); setTakenAt(null); } }, [visible]);
+  const [details, setDetails] = useState({});
+  useEffect(() => { if (visible) { setForm({}); setDay(today); setError(''); setReading(null); setTakenAt(null); setDetails({}); } }, [visible]);
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
   function save() {
     try {
       const when = takenAt && takenAt.slice(0, 10) <= today ? takenAt : new Date(day + 'T12:00:00').toISOString();
       onSave(cleanScan(form, { id: 'scan-' + Date.now().toString(36), takenAt: when,
-        source: reading?.file ? 'Arboleaf report' : 'Entered from report' }));
+        source: reading?.file ? 'Arboleaf report' : 'Entered from report', details }));
     } catch (problem) { setError(problem.message); }
   }
 
@@ -94,11 +95,13 @@ export function ScanSheet({ visible, today, onClose, onSave }) {
       if (!result.ok) { setReading({ file: result.file, checks: result.checks }); return; }
       const next = {};
       for (const [key, value] of Object.entries(result.values)) {
+        if (key === 'segmentMuscleInfo' || key === 'segmentFatInfo') continue;
         if (key === 'segmentMuscle' || key === 'segmentFat') {
           for (const [segment, amount] of Object.entries(value)) if (amount != null) next[`${key === 'segmentMuscle' ? 'muscle' : 'fat'}.${segment}`] = String(amount);
         } else if (value != null) next[key] = String(value);
       }
       setForm(next);
+      setDetails({ segmentMuscleInfo: result.values.segmentMuscleInfo, segmentFatInfo: result.values.segmentFatInfo });
       if (result.takenAt) { setTakenAt(result.takenAt); setDay(localDayOf(result.takenAt)); }
       setReading({ file: result.file, checks: result.checks, count: Object.keys(next).length });
     } catch (problem) {
