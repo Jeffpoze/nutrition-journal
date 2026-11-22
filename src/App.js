@@ -354,11 +354,11 @@ function Journal() {
 
   const routine = settings.routine ?? defaultRoutine;
   const repulseWorkouts = useMemo(() => workouts.filter(isRepulse), [workouts]);
-  function removeRepulseWorkout(workout) {
+  function removeRepulseWorkout(importedWorkout) {
     Alert.alert('Remove workout from the journal?', 'The workout stays in REPULSE.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => run(async () => {
-        await storage.hideRecord(db, 'workouts', workout.id);
+        await storage.hideRecord(db, 'workouts', importedWorkout.id);
         await reload();
       }) },
     ]);
