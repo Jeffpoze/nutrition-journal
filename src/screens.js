@@ -8,6 +8,7 @@ import { Button, Card, Empty, IconButton, Notice, Press, Progress, Row, T, style
 import { MealList, NutritionSummary, Sheet } from './components';
 import { CalorieBars, NutrientIcon } from './charts';
 import { dayTotals, groupByMeal, shiftDay, weekOf } from './foods';
+import { repulseEnergy } from './repulse';
 import { dayNames, isScheduled, lastPerformance, nextScheduled, progress, scheduleText, setsText, walkText } from './training';
 import { dayNumber, labels, longDay, number, shortDay, units, weekday } from './format';
 
@@ -67,13 +68,33 @@ export function WorkoutCard({ routine, day, session, week, onStart }) {
   </Card>;
 }
 
-export function TodayScreen({ day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal, onMealMenu, next, water, note }) {
+function RepulseWorkouts({ workouts = [], day, totals, onRemove }) {
+  const entries = day ? workouts.filter((w) => w.day === day) : workouts;
+  if (!entries.length) return null;
+  const energy = day ? repulseEnergy(entries, day, totals?.kcal.missing ? null : totals?.kcal.value) : null;
+  return <Card>
+    <T weight="semibold">REPULSE workouts</T>
+    {energy ? <T variant="caption">{`Burned ${Math.round(energy.burned)} kcal${energy.net == null ? '' : ` · Net ${Math.round(energy.net)} kcal`}`}</T> : null}
+    {entries.map((w) => <Row key={w.id} style={styles.averageRow}>
+      <View style={ui.grow}>
+        <T weight="semibold">{w.name}</T>
+        <T variant="caption">{[!day && shortDay(w.day), w.minutes != null && w.minutes + ' min',
+          w.activeCalories != null && w.activeCalories + ' estimated kcal', w.avgHeartRate != null && w.avgHeartRate + ' bpm avg',
+          w.distance != null && w.distance + ' ' + w.unit, w.steps != null && w.steps + ' steps', 'from REPULSE'].filter(Boolean).join(' · ')}</T>
+      </View>
+      {onRemove ? <IconButton icon="trash-outline" label="Remove REPULSE workout" onPress={() => onRemove(w)} /> : null}
+    </Row>)}
+  </Card>;
+}
+
+export function TodayScreen({ repulse, onRemoveRepulse, day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal, onMealMenu, next, water, note }) {
   const visible = entries.filter((entry) => !entry.hidden);
   const totals = dayTotals(visible);
   const summary = visible.find((entry) => entry.source === 'summary');
   return <Screen title="Today" subtitle={longDay(day)}
     right={<IconButton icon="barcode-outline" label="Scan a barcode" onPress={onScan} filled tone={colors.accent} />}>
     {dashboard ?? <NutritionSummary totals={totals} goals={goals} empty={!visible.length} onSetGoals={onSetGoals} />}
+    <RepulseWorkouts workouts={repulse} day={day} totals={totals} onRemove={onRemoveRepulse} />
     {next}
     {!next && workout ? <WorkoutCard {...workout} day={day} /> : null}
     {summary ? <Notice>This date uses a Cronometer daily total, so individual foods can't be added.</Notice> : null}
@@ -101,7 +122,7 @@ function WeekStrip({ day, today, onSelect, logged }) {
   </Row>;
 }
 
-export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectDay, onLog, onOpen, onCopy, onSaveMeal, onMealMenu, extras }) {
+export function DiaryScreen({ repulse, onRemoveRepulse, day, today, entries, weekEntries, goals, onSelectDay, onLog, onOpen, onCopy, onSaveMeal, onMealMenu, extras }) {
   const [picking, setPicking] = useState(false);
   const visible = entries.filter((entry) => !entry.hidden);
   const logged = new Set(weekEntries.filter((entry) => !entry.hidden).map((entry) => entry.day));
@@ -133,6 +154,7 @@ export function DiaryScreen({ day, today, entries, weekEntries, goals, onSelectD
       {!summary && day !== today ? <Button icon="copy-outline" onPress={onCopy}>Copy these foods to today</Button> : null}
     </> : <Card><Empty icon="calendar-clear-outline" title={`Nothing logged for ${shortDay(day)}`}
       body="Backdated entries are saved to the date shown above." action="Log food" onAction={() => onLog()} /></Card>}
+    <RepulseWorkouts workouts={repulse} day={day} totals={dayTotals(visible)} onRemove={onRemoveRepulse} />
     {extras?.note}
     {extras?.fill}
     {picking && Platform.OS !== 'ios' ? picker(day, onSelectDay) : null}
@@ -213,6 +235,7 @@ export function ProgressScreen({ summary, goals, range, today, onPreset, onCusto
       </Row>)}
     </Card>
     {training ? <TrainingCard {...training} /> : null}
+    {training ? <RepulseWorkouts workouts={training.repulse} onRemove={training.onRemoveRepulse} /> : null}
   </Screen>;
 }
 

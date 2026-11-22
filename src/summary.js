@@ -1,4 +1,5 @@
 // One week at a glance: average calories and protein on logged days, weight change, workouts, walks and doses.
+const { isRepulse } = require('./repulse');
 const { dayTotals } = require('./foods');
 const { weightSeries } = require('./healthData');
 
@@ -14,7 +15,7 @@ function weekSummary({ days, entries, records, workouts, routine, doses }) {
   };
   const weights = weightSeries(records).filter((point) => inWeek(point.day));
   const sessions = workouts.filter((session) => session.finishedAt && inWeek(session.day));
-  const strength = new Set(sessions.filter((session) => session.kind !== 'walk').map((session) => session.day));
+  const strength = new Set(sessions.filter((session) => !isRepulse(session) && session.kind !== 'walk').map((session) => session.day));
   const walks = sessions.filter((session) => session.kind === 'walk');
   return {
     from, to,

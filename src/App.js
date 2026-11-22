@@ -31,6 +31,7 @@ import { readPairingCode } from './sync';
 import { JoinSheet, PairingSheet, SyncCard } from './SyncViews';
 import { dailyTotals } from './healthData';
 import { dayTotals } from './foods';
+import { isRepulse } from './repulse';
 import { defaultRoutine, isWalk, progress as workoutProgress, startSession, walkText, weekCount } from './training';
 import { doseStatus } from './doses';
 import { allowReminders, onReminderTap, scheduleReminders } from './reminders';
@@ -352,8 +353,18 @@ function Journal() {
   }
 
   const routine = settings.routine ?? defaultRoutine;
-  const strength = useMemo(() => workouts.filter((session) => !isWalk(session)), [workouts]);
-  const walks = useMemo(() => workouts.filter(isWalk), [workouts]);
+  const repulseWorkouts = useMemo(() => workouts.filter(isRepulse), [workouts]);
+  function removeRepulseWorkout(workout) {
+    Alert.alert('Remove workout from the journal?', 'The workout stays in REPULSE.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => run(async () => {
+        await storage.hideRecord(db, 'workouts', workout.id);
+        await reload();
+      }) },
+    ]);
+  }
+  const strength = useMemo(() => workouts.filter((session) => !isRepulse(session) && !isWalk(session)), [workouts]);
+  const walks = useMemo(() => workouts.filter((session) => !isRepulse(session) && isWalk(session)), [workouts]);
   const todaySession = strength.find((session) => session.day === today && session.routineId === routine.id);
   const trainingWeek = weekCount(strength, routine, today);
   const doseSchedule = settings.doseSchedule ?? null;
@@ -823,7 +834,7 @@ function Journal() {
   return <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
     <StatusBar barStyle="light-content" backgroundColor={colors.background} />
     <View style={styles.grow}>
-      {tab === 'today' && <TodayScreen day={today} entries={onDay(today)} goals={goals} onOpen={setOpen}
+      {tab === 'today' && <TodayScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={today} entries={onDay(today)} goals={goals} onOpen={setOpen}
         onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })}
         onSetGoals={() => setTab('settings')} onSaveMeal={setBuilding} onMealMenu={(group) => setMealTarget({ group, day: today })}
         workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }}
@@ -840,7 +851,7 @@ function Journal() {
         note={<DayNote note={noteFor(today)} onSave={(text) => saveNote(today, text)} />}
         body={<BodyCard day={today} records={healthRecords} doses={doses} connected={Boolean(settings.healthConnected)}
           supported={healthSupported} copied={settings.healthCopiedFrom} onConnect={connect} onLogDose={() => setDosing(true)} />} />}
-      {tab === 'diary' && <DiaryScreen day={diaryDay} today={today} entries={onDay(diaryDay)} goals={goals}
+      {tab === 'diary' && <DiaryScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={diaryDay} today={today} entries={onDay(diaryDay)} goals={goals}
         weekEntries={visible.filter((entry) => week.has(entry.day))} onSelectDay={setDiaryDay} onOpen={setOpen}
         onLog={(meal, mode) => startLog(diaryDay, meal, mode ? { mode } : {})} onCopy={() => copyToToday()} onSaveMeal={setBuilding}
         onMealMenu={(group) => setMealTarget({ group, day: diaryDay })}
@@ -856,7 +867,7 @@ function Journal() {
       {tab === 'progress' && <ProgressScreen summary={progress} goals={goals} today={today}
         range={{ ...range, days: rangeDays.length }} onPreset={(key) => { if (key === 'custom' && !customRange) setCustomRange({ from: range.from, to: range.to }); setRangeKey(key); }}
         onCustom={setCustomRange}
-        training={{ routine, sessions: strength, walks, week: { ...trainingWeek, days: weekOf(today) },
+        training={{ routine, sessions: strength, walks, repulse: repulseWorkouts, onRemoveRepulse: removeRepulseWorkout, week: { ...trainingWeek, days: weekOf(today) },
           onEditRoutine: () => setEditingRoutine(true), onLogWalk: () => setWalking(true), onExercise: setExerciseView }}
         body={<>
           <WeekSummaryCard goals={goals}
