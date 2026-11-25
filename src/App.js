@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, StatusBar, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Linking, Share, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { getDocumentAsync } from 'expo-document-picker';
@@ -40,6 +40,8 @@ import { DayNote, NextUp, WaterQuick } from './TodayViews';
 import { EatingWindow, MacroFillSheet, MealActionsSheet, WeekSummaryCard } from './DiaryViews';
 import { weekSummary } from './summary';
 import { BodyScansCard, ScanSheet } from './ScanViews';
+import { AiCoachCard, AiCoachSheet } from './AiCoachViews';
+import { buildAiBrief, chatGptUrl } from './aiCoach';
 
 import { shortDay } from './format';
 
@@ -120,6 +122,7 @@ function Journal() {
   const [mealTarget, setMealTarget] = useState(null);
   const [filling, setFilling] = useState(false);
   const [building, setBuilding] = useState(null);
+  const [aiOpen, setAiOpen] = useState(false);
   const settingsRef = useRef({});
   const [syncStatus, setSyncStatus] = useState({ configured: Boolean(syncUrl), paired: false, last: null, pending: 0 });
   const [pairCode, setPairCode] = useState(null);
@@ -535,10 +538,31 @@ function Journal() {
       note: doseNow?.needsLog ? 'Due now' : undefined },
     { label: 'Water 250 mL', icon: 'water-outline', onPress: () => afterSheet(() => addWater(250)) },
     { label: 'Log a walk', icon: 'walk-outline', onPress: () => afterSheet(() => setWalking(true)) },
+    { label: 'AI Coach', icon: 'sparkles-outline', onPress: () => afterSheet(() => setAiOpen(true)), note: 'ChatGPT & Gemini' },
     healthSupported && settings.healthConnected
       ? { label: 'Sync Health', icon: 'heart-outline', onPress: () => afterSheet(() => syncHealth()) }
       : { label: 'Weigh-in', icon: 'scale-outline', note: healthSupported ? 'Connect Apple Health' : 'From your iPhone soon' },
   ];
+
+  const aiData = useMemo(() => ({
+    today, entries: visible, goals, bodyGoals: settings.bodyGoals, workouts, records: healthRecords, drinks, doses, scans, notes,
+  }), [today, visible, goals, settings.bodyGoals, workouts, healthRecords, drinks, doses, scans, notes]);
+
+  function openQuickChatGpt() {
+    run(async () => {
+      const brief = buildAiBrief({ ...aiData, goal: settings.aiCoach?.goal, preset: 'week' });
+      await Linking.openURL(chatGptUrl(brief));
+      setToast({ message: 'Opened ChatGPT with your weekly brief' });
+    });
+  }
+
+  function openQuickGemini() {
+    run(async () => {
+      const brief = buildAiBrief({ ...aiData, goal: settings.aiCoach?.goal, preset: 'week' });
+      await Share.share({ title: 'NutriJournal AI Brief (for Gemini)', message: brief });
+      setToast({ message: 'Shared/copied your weekly brief for Gemini' });
+    });
+  }
 
   function startLog(day, meal, extra = {}) {
     if (onDay(day).some((entry) => entry.source === 'summary')) {
@@ -872,6 +896,8 @@ function Journal() {
         body={<>
           <WeekSummaryCard goals={goals}
             thisWeek={weeks.thisWeek} lastWeek={weeks.lastWeek} />
+          <AiCoachCard config={settings.aiCoach} onOpen={() => setAiOpen(true)}
+            onQuickChatGpt={openQuickChatGpt} onQuickGemini={openQuickGemini} />
           <WeightCard records={healthRecords} goal={settings.bodyGoals} range={range} />
           <BodyCompositionCard records={healthRecords} range={range} />
           <BodyScansCard scans={scans} range={range} onAdd={() => setScanning(true)} />
@@ -880,6 +906,8 @@ function Journal() {
         </>} />}
       {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appBuild ? `${appVersion} (build ${appBuild})` : appVersion} bodyGoals={settings.bodyGoals}
         onSaveBodyGoals={(value) => run(async () => { await storage.writeSetting(db, 'bodyGoals', value); await reload(); })}
+        aiCoach={<AiCoachCard config={settings.aiCoach} onOpen={() => setAiOpen(true)}
+          onQuickChatGpt={openQuickChatGpt} onQuickGemini={openQuickGemini} />}
         sync={<SyncCard status={syncStatus} busy={busy} syncing={syncSlow} onStart={startSync} onJoin={() => setJoining(true)}
           onSyncNow={() => runSyncNow({ loud: true })} onShowCode={() => run(async () => setPairCode((await loadPairing())?.code ?? null))}
           onLeave={leaveSync} onErase={eraseSync} />}
@@ -922,6 +950,9 @@ function Journal() {
       onDiscard={discardWorkout} onClose={() => setWorkout(null)} />
     <ImportReview visible={Boolean(review)} parsed={review?.parsed} plan={review?.plan} selected={selected} busy={busy}
       onToggle={(id) => setSelected({ ...selected, [id]: !selected[id] })} onCancel={() => setReview(null)} onConfirm={finishImport} />
+    <AiCoachSheet visible={aiOpen} onClose={() => setAiOpen(false)} data={aiData} config={settings.aiCoach}
+      onSaveConfig={(value) => run(async () => { await storage.writeSetting(db, 'aiCoach', value); await reload(); })}
+      onToast={(message) => setToast({ message })} />
   </SafeAreaView>;
 }
 

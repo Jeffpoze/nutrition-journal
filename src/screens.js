@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, gutter, radius, space } from './theme';
@@ -12,9 +12,10 @@ import { repulseEnergy } from './repulse';
 import { dayNames, isScheduled, lastPerformance, nextScheduled, progress, scheduleText, setsText, walkText } from './training';
 import { dayNumber, labels, longDay, number, shortDay, units, weekday } from './format';
 
-export function Screen({ title, subtitle, right, children, footer }) {
+export function Screen({ brand, title, subtitle, right, children, footer }) {
   return <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+      {brand ? <View style={styles.brandRow}>{brand}</View> : null}
       <Row style={styles.header}>
         <View style={ui.grow}>
           <T variant="title" accessibilityRole="header">{title}</T>
@@ -91,7 +92,9 @@ export function TodayScreen({ repulse, onRemoveRepulse, day, entries, goals, onL
   const visible = entries.filter((entry) => !entry.hidden);
   const totals = dayTotals(visible);
   const summary = visible.find((entry) => entry.source === 'summary');
-  return <Screen title="Today" subtitle={longDay(day)}
+  return <Screen
+    brand={<Image source={require('../assets/wordmark.png')} style={styles.brandWordmark} resizeMode="contain" accessibilityLabel="NutriJournal" />}
+    title="Today" subtitle={longDay(day)}
     right={<IconButton icon="barcode-outline" label="Scan a barcode" onPress={onScan} filled tone={colors.accent} />}>
     {dashboard ?? <NutritionSummary totals={totals} goals={goals} empty={!visible.length} onSetGoals={onSetGoals} />}
     <RepulseWorkouts workouts={repulse} day={day} totals={totals} onRemove={onRemoveRepulse} />
@@ -243,6 +246,8 @@ const styles = StyleSheet.create({
   tabular: { fontVariant: ['tabular-nums'] },
   screen: { paddingHorizontal: gutter, paddingTop: space.md, paddingBottom: 96, gap: space.md, width: '100%', maxWidth: 640,
     alignSelf: 'center' },
+  brandRow: { marginBottom: -space.sm },
+  brandWordmark: { width: 175, height: 46 },
   header: { minHeight: 56 },
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: gutter, paddingBottom: space.sm + 4,
     paddingTop: space.sm, backgroundColor: 'rgba(17, 27, 22, 0.94)' },

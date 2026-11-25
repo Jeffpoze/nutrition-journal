@@ -79,7 +79,7 @@ export function RemindersCard({ choices, routine, doseSchedule, onChange }) {
   </Card>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, reminders, imported = 0 }) {
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, aiCoach, reminders, imported = 0 }) {
   const [draft, setDraft] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -134,6 +134,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
     <T variant="caption" weight="semibold" style={styles.section}>REMINDERS ON THIS PHONE</T>
     {reminders}
     <T variant="caption" weight="semibold" style={styles.section}>CONNECTIONS</T>
+    {aiCoach}
     {sync}
     {health}
     <FoodScaleCard />
@@ -196,7 +197,7 @@ const styles = StyleSheet.create({
   moved: { padding: space.md, paddingBottom: 0 },
   reminder: { paddingHorizontal: space.md, paddingVertical: space.sm + 4, minHeight: 64 },
   about: { alignItems: 'center', gap: space.sm, paddingVertical: space.md },
-  wordmark: { width: 200, height: 67, opacity: 0.9 },
+  wordmark: { width: 228, height: 60 },
   stats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   stat: { flexGrow: 1, minWidth: 64, padding: space.sm + 4, borderRadius: 14, backgroundColor: colors.elevated },
   review: { backgroundColor: colors.elevated, gap: space.sm },
