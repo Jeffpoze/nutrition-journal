@@ -81,20 +81,20 @@ jobs:
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/zipalign" -P 16 -f 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$signing_dir/aligned.apk"
           "$tools/apksigner" sign --ks "$signing_dir/key.p12" --ks-key-alias nutrition-journal \
-            --ks-pass "file:$signing_dir/password" --out NutritionJournal.apk "$signing_dir/aligned.apk"
-          "$tools/apksigner" verify --verbose NutritionJournal.apk
-          "$tools/aapt" dump badging NutritionJournal.apk | tee "$signing_dir/badging"
+            --ks-pass "file:$signing_dir/password" --out NutriJournal.apk "$signing_dir/aligned.apk"
+          "$tools/apksigner" verify --verbose NutriJournal.apk
+          "$tools/aapt" dump badging NutriJournal.apk | tee "$signing_dir/badging"
           grep -q "package: name='com.jeffpoze.nutritionjournal'" "$signing_dir/badging"
           grep -q "native-code: 'arm64-v8a'" "$signing_dir/badging"
           echo "signed=true" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            echo "tag=v$(node -p 'require("./app.json").expo.version')" >> "$GITHUB_OUTPUT"
+            echo "tag=nutrijournal" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v6
         if: steps.apk.outputs.signed == 'true'
         with:
           name: nutrition-journal-apk
-          path: NutritionJournal.apk
+          path: NutriJournal.apk
           if-no-files-found: error
           retention-days: 3
 
@@ -157,7 +157,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
         run: |
-          gh release create "$TAG" NutritionJournal.apk \
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create "$TAG" NutriJournal.apk \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Nutrition Journal $TAG" \
-            --notes 'Install NutritionJournal.apk on an arm64 Android device such as the Pixel 9.'
+            --title "NutriJournal" --latest \
+            --notes 'Install NutriJournal.apk on an arm64 Android device such as the Pixel 9. Each new build replaces this one and installs over the app, keeping your data.'

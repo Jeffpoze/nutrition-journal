@@ -49,7 +49,7 @@ Tests use synthetic data and real scale frames only. CI also builds the Release 
 
 ## Releases (Pixel)
 
-Merging into `main` (or running [Android APK](../../actions/workflows/android-apk.yml) on `main`) builds, signs and publishes `NutritionJournal.apk` to [Releases](../../releases), tagged with `expo.version`. The build number is the commit count, so every release updates in place. Signing uses the `ANDROID_SIGNING_PACK` repository secret from `scripts/setup-android-signing.sh`; reuse the same key for every release. A manual run on another branch builds a signed test APK without publishing.
+A run of [Android APK](../../actions/workflows/android-apk.yml) on `main` builds and signs a fresh `NutriJournal.apk` and replaces the single "NutriJournal" release in [Releases](../../releases) with it. There are no version tags; the build number (the commit count) stays internal, so each update installs in place over the app. The workflow runs on a push to `main` only when the workflow file itself changes; otherwise run it by hand. Signing uses the `ANDROID_SIGNING_PACK` repository secret from `scripts/setup-android-signing.sh`; reuse the same key for every release. A manual run on another branch builds a signed test APK without publishing.
 
 ## iPhone builds
 
