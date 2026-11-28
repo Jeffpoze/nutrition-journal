@@ -1,6 +1,6 @@
 // Full-screen camera scanner: a clear frame over a dimmed preview, a flash toggle and a way to type the code.
 import React, { useEffect, useRef, useState } from 'react';
-import { Modal, StatusBar, StyleSheet, View } from 'react-native';
+import { StatusBar, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CameraView } from 'expo-camera';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -10,18 +10,14 @@ import { Press, T, styles as ui } from './ui';
 
 const BARCODES = ['ean13', 'ean8', 'upc_a', 'upc_e', 'itf14'];
 
-export default function Scanner({ visible, title = 'Scan barcode', hint = 'Place the barcode in the frame', kind = 'barcode',
-  accept = () => true, onScan, onClose, onType }) {
+export default function Scanner({ title = 'Scan barcode', hint = 'Place the barcode in the frame', kind = 'barcode',
+  accept = () => true, onScan, onClose, onType, onError }) {
   const insets = useSafeAreaInsets();
   const [torch, setTorch] = useState(false);
   const [found, setFound] = useState(false);
   const done = useRef(false);
-  useEffect(() => {
-    if (!visible) return;
-    done.current = false;
-    setFound(false);
-    setTorch(false);
-  }, [visible]);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
   const frame = kind === 'qr' ? { width: 240, height: 240 } : { width: 280, height: 190 };
 
   function scanned({ data }) {
@@ -29,45 +25,44 @@ export default function Scanner({ visible, title = 'Scan barcode', hint = 'Place
     done.current = true;
     setFound(true);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setTimeout(() => onScan(String(data)), 250);
+    timer.current = setTimeout(() => onScan(String(data)), 250);
   }
 
-  return <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
+  return <View style={styles.root}>
     <StatusBar barStyle="light-content" />
-    <View style={styles.root}>
-      {visible ? <CameraView style={StyleSheet.absoluteFill} enableTorch={torch} onBarcodeScanned={scanned}
-        barcodeScannerSettings={{ barcodeTypes: kind === 'qr' ? ['qr'] : BARCODES }} /> : null}
-      {/* Dim everything except the frame. */}
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+    <CameraView style={StyleSheet.absoluteFill} facing="back" enableTorch={torch} onBarcodeScanned={scanned}
+      onMountError={({ message }) => onError?.(message)}
+      barcodeScannerSettings={{ barcodeTypes: kind === 'qr' ? ['qr'] : BARCODES }} />
+    {/* Dim everything except the frame. */}
+    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      <View style={[styles.dim, ui.grow]} />
+      <View style={{ flexDirection: 'row', height: frame.height }}>
         <View style={[styles.dim, ui.grow]} />
-        <View style={{ flexDirection: 'row', height: frame.height }}>
-          <View style={[styles.dim, ui.grow]} />
-          <View style={[styles.frame, frame, found && styles.frameFound]}>
-            {['tl', 'tr', 'bl', 'br'].map((corner) => <View key={corner} style={[styles.corner, styles[corner], found && styles.cornerFound]} />)}
-          </View>
-          <View style={[styles.dim, ui.grow]} />
+        <View style={[styles.frame, frame, found && styles.frameFound]}>
+          {['tl', 'tr', 'bl', 'br'].map((corner) => <View key={corner} style={[styles.corner, styles[corner], found && styles.cornerFound]} />)}
         </View>
-        <View style={[styles.dim, ui.grow, styles.hintArea]}>
-          <T color="#FFFFFF" style={[ui.center, styles.hint]}>{found ? 'Got it' : hint}</T>
-        </View>
+        <View style={[styles.dim, ui.grow]} />
       </View>
-      <View style={[styles.top, { paddingTop: insets.top + space.sm }]}>
-        <Press onPress={onClose} label="Close scanner" style={styles.topButton}><Ionicons name="close" size={28} color="#FFFFFF" /></Press>
-        <T weight="semibold" color="#FFFFFF" style={[ui.grow, ui.center]}>{title}</T>
-        <View style={styles.topButton} />
-      </View>
-      <View style={[styles.bottom, { paddingBottom: insets.bottom + space.md }]}>
-        <Press onPress={() => setTorch(!torch)} label={torch ? 'Turn flash off' : 'Turn flash on'} selected={torch} style={styles.action}>
-          <Ionicons name={torch ? 'flash' : 'flash-outline'} size={24} color={torch ? colors.accent : '#FFFFFF'} />
-          <T weight="semibold" color={torch ? colors.accent : '#FFFFFF'}>FLASH</T>
-        </Press>
-        {onType ? <Press onPress={onType} label={kind === 'qr' ? 'Type the code' : 'Type the barcode'} style={styles.action}>
-          <MaterialCommunityIcons name="barcode" size={24} color="#FFFFFF" />
-          <T weight="semibold" color="#FFFFFF">{kind === 'qr' ? 'TYPE CODE' : 'TYPE BARCODE'}</T>
-        </Press> : null}
+      <View style={[styles.dim, ui.grow, styles.hintArea]}>
+        <T color="#FFFFFF" style={[ui.center, styles.hint]}>{found ? 'Got it' : hint}</T>
       </View>
     </View>
-  </Modal>;
+    <View style={[styles.top, { paddingTop: insets.top + space.sm }]}>
+      <Press onPress={onClose} label="Close scanner" style={styles.topButton}><Ionicons name="close" size={28} color="#FFFFFF" /></Press>
+      <T weight="semibold" color="#FFFFFF" style={[ui.grow, ui.center]}>{title}</T>
+      <View style={styles.topButton} />
+    </View>
+    <View style={[styles.bottom, { paddingBottom: insets.bottom + space.md }]}>
+      <Press onPress={() => setTorch(!torch)} label={torch ? 'Turn flash off' : 'Turn flash on'} selected={torch} style={styles.action}>
+        <Ionicons name={torch ? 'flash' : 'flash-outline'} size={24} color={torch ? colors.accent : '#FFFFFF'} />
+        <T weight="semibold" color={torch ? colors.accent : '#FFFFFF'}>FLASH</T>
+      </Press>
+      {onType ? <Press onPress={onType} label={kind === 'qr' ? 'Type the code' : 'Type the barcode'} style={styles.action}>
+        <MaterialCommunityIcons name="barcode" size={24} color="#FFFFFF" />
+        <T weight="semibold" color="#FFFFFF">{kind === 'qr' ? 'TYPE CODE' : 'TYPE BARCODE'}</T>
+      </Press> : null}
+    </View>
+  </View>;
 }
 
 const CORNER = 28;

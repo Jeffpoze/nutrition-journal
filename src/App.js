@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, StatusBar, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Linking, Platform, Share, StatusBar, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { getDocumentAsync } from 'expo-document-picker';
@@ -40,8 +40,14 @@ import { DayNote, NextUp, WaterQuick } from './TodayViews';
 import { EatingWindow, MacroFillSheet, MealActionsSheet, WeekSummaryCard } from './DiaryViews';
 import { weekSummary } from './summary';
 import { BodyScansCard, ScanSheet } from './ScanViews';
+import { AiCoachCard, AiCoachSheet } from './AiCoachViews';
+import { IncomingScan } from './IncomingScan';
+import { SupplementCard, SupplementSheet } from './SupplementViews';
+import { isSupplement } from './supplements';
+import { sameScan } from './scans';
+import { buildAiBrief, chatGptUrl } from './aiCoach';
 
-import { shortDay } from './format';
+import { clockTime, shortDay } from './format';
 
 const appVersion = require('../app.json').expo.version;
 // The build number is stamped by app.config.js at build time.
@@ -75,20 +81,28 @@ function TabBar({ tab, onChange, onAdd }) {
 
 function QuickActions({ visible, onClose, actions }) {
   return <Sheet visible={visible} onClose={onClose} title="Add">
-    <View style={styles.actions}>
-      {actions.map((action) => <Press key={action.label} onPress={action.onPress} disabled={!action.onPress}
-        label={action.label} hint={action.note} style={styles.action}>
-        <View style={styles.actionIcon}><Ionicons name={action.icon} size={26} color={action.onPress ? colors.accent : colors.secondary} /></View>
-        <T weight="semibold" style={styles.center}>{action.label}</T>
-        {action.note ? <T variant="caption" style={styles.center}>{action.note}</T> : null}
-      </Press>)}
-    </View>
+    {[actions.filter((action) => action.primary), actions.filter((action) => !action.primary)].map((group, index) =>
+      <View key={index} style={styles.actionGroup}>
+        {index ? <T variant="caption" weight="semibold">More actions</T> : null}
+        <View style={styles.actions}>
+          {group.map((action) => <Press key={action.label} onPress={action.onPress} disabled={!action.onPress}
+            label={action.label} hint={action.note} style={[styles.action, !index && styles.primaryAction]}>
+            <View style={styles.actionIcon}><Ionicons name={action.icon} size={22} color={action.onPress ? colors.accent : colors.secondary} /></View>
+            <T variant={index ? 'caption' : 'body'} weight="semibold" style={styles.center}>{action.label}</T>
+            {action.note ? <T variant="caption" style={styles.center}>{action.note}</T> : null}
+          </Press>)}
+        </View>
+      </View>)}
+
   </Sheet>;
 }
 
 function Journal() {
   const db = useSQLiteContext();
   const [tab, setTab] = useState('today');
+  const [settingsPage, setSettingsPage] = useState(null);
+  const openGoals = () => { setSettingsPage('goals'); setTab('settings'); };
+  const changeTab = (next) => { setSettingsPage(null); setTab(next); };
   const [today, setToday] = useState(localDay);
   const [diaryDay, setDiaryDay] = useState(localDay);
   const [entries, setEntries] = useState([]);
@@ -101,6 +115,7 @@ function Journal() {
   const [review, setReview] = useState(null);
   const [selected, setSelected] = useState({});
   const [toast, setToast] = useState(null);
+  const [supplement, setSupplement] = useState(null);
   const [adding, setAdding] = useState(false);
   const [workouts, setWorkouts] = useState([]);
   const [workout, setWorkout] = useState(null);
@@ -113,6 +128,14 @@ function Journal() {
   const [notes, setNotes] = useState([]);
   const [scans, setScans] = useState([]);
   const [scanning, setScanning] = useState(false);
+  const [incomingScan, setIncomingScan] = useState(null);
+  const [editingScan, setEditingScan] = useState(null);
+  const showIncomingScan = useCallback((report) => {
+    setIncomingScan(report);
+    setScanning(true);
+  }, []);
+  const incomingScanError = useCallback((message) => Alert.alert('Could not open the report', message), []);
+  const closeScan = () => { setScanning(false); setIncomingScan(null); setEditingScan(null); };
   const [editingRoutine, setEditingRoutine] = useState(false);
   const [exerciseView, setExerciseView] = useState(null);
   const [walking, setWalking] = useState(false);
@@ -120,6 +143,7 @@ function Journal() {
   const [mealTarget, setMealTarget] = useState(null);
   const [filling, setFilling] = useState(false);
   const [building, setBuilding] = useState(null);
+  const [aiOpen, setAiOpen] = useState(false);
   const settingsRef = useRef({});
   const [syncStatus, setSyncStatus] = useState({ configured: Boolean(syncUrl), paired: false, last: null, pending: 0 });
   const [pairCode, setPairCode] = useState(null);
@@ -285,14 +309,16 @@ function Journal() {
     ]);
   }
 
-  function saveDose(values) {
+  function saveDose(values, original = null) {
     run(async () => {
-      const dose = { id: randomUUID(), day: localDay(new Date(values.takenAt)), origin: 'manual', ...values };
+      const dose = { ...original, ...values, id: original?.id ?? randomUUID(),
+        day: localDay(new Date(values.takenAt)), origin: 'manual' };
       await storage.putRecord(db, 'doses', dose);
       await reload();
       setDosing(false);
-      setToast({ message: `Logged ${dose.medication}`, action: 'Undo', onAction: async () => {
-        await storage.hideRecord(db, 'doses', dose.id);
+      setToast({ message: original ? 'Dose updated' : `Logged ${dose.medication}`, action: 'Undo', onAction: async () => {
+        if (original) await storage.putRecord(db, 'doses', original);
+        else await storage.hideRecord(db, 'doses', dose.id);
         await reload();
       } });
     });
@@ -324,7 +350,17 @@ function Journal() {
     }
   }
 
-  const visible = useMemo(() => entries.filter((entry) => !entry.hidden), [entries]);
+  const visible = useMemo(() => entries.filter((entry) => !entry.hidden && !isSupplement(entry)), [entries]);
+  const supplementLogs = useMemo(() => entries.filter((entry) => !entry.hidden && isSupplement(entry)), [entries]);
+  const recentSupplements = useMemo(() => {
+    const seen = new Set();
+    return supplementLogs.filter((entry) => {
+      const key = entry.barcode || entry.name.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [supplementLogs]);
   const onDay = (day) => visible.filter((entry) => entry.day === day);
   const goals = settings.goals ?? {};
   const recents = useMemo(() => recentFoods(entries), [entries]);
@@ -334,12 +370,12 @@ function Journal() {
   const range = useMemo(() => {
     if (rangeKey === 'custom' && customRange) return { key: 'custom', ...customRange };
     if (rangeKey === 'all' || rangeKey === 'custom') {
-      const first = [...visible.map((entry) => entry.day), ...healthRecords.filter((record) => record.type === 'weight').map((record) => record.day)]
+      const first = [...visible.map((entry) => entry.day), ...supplementLogs.map((entry) => entry.day), ...scans.map((scan) => scan.day), ...healthRecords.filter((record) => record.type === 'weight').map((record) => record.day)]
         .reduce((min, day) => (day < min ? day : min), today);
       return { key: rangeKey, from: rangeKey === 'custom' ? shiftDay(today, -29) : first, to: today };
     }
     return { key: rangeKey, from: shiftDay(today, -(Number(rangeKey) - 1)), to: today };
-  }, [rangeKey, customRange, visible, healthRecords, today]);
+  }, [rangeKey, customRange, visible, supplementLogs, healthRecords, scans, today]);
   const rangeDays = useMemo(() => daysBetween(range.from, range.to), [range]);
   const progress = useMemo(() => rangeSummary(visible, rangeDays), [visible, rangeDays]);
   const todayTotals = dayTotals(onDay(today));
@@ -466,11 +502,18 @@ function Journal() {
 
   function saveScan(scan) {
     run(async () => {
+      const original = scans.find((saved) => saved.id === scan.id);
+      if (!original && scans.some((saved) => sameScan(saved, scan))) {
+        closeScan();
+        setToast({ message: 'This body scan is already saved' });
+        return;
+      }
       await storage.putRecord(db, 'scans', scan);
       await reload();
-      setScanning(false);
-      setToast({ message: 'Body scan saved', action: 'Undo', onAction: async () => {
-        await storage.hideRecord(db, 'scans', scan.id);
+      closeScan();
+      setToast({ message: original ? 'Body scan updated' : 'Body scan saved', action: 'Undo', onAction: async () => {
+        if (original) await storage.putRecord(db, 'scans', original);
+        else await storage.hideRecord(db, 'scans', scan.id);
         await reload();
       } });
     });
@@ -525,20 +568,43 @@ function Journal() {
   const targetDay = tab === 'diary' ? diaryDay : today;
   const yesterday = shiftDay(today, -1);
   const quickActions = [
-    { label: 'Log food', icon: 'restaurant-outline', onPress: () => startLog(targetDay) },
-    { label: 'Scan food', icon: 'barcode-outline', onPress: () => startLog(targetDay, undefined, { mode: 'scan' }) },
+    { primary: true, label: 'Log food', icon: 'restaurant-outline', onPress: () => startLog(targetDay) },
+    { primary: true, label: 'Barcode', icon: 'barcode-outline', onPress: () => startLog(targetDay, undefined, { mode: 'scan' }) },
     { label: 'Manual entry', icon: 'create-outline', onPress: () => startLog(targetDay, undefined, { mode: 'manual' }) },
     { label: 'Copy yesterday', icon: 'copy-outline', onPress: onDay(yesterday).some((entry) => entry.source !== 'summary')
       ? () => afterSheet(() => copyToToday(yesterday)) : undefined, note: onDay(yesterday).length ? undefined : 'Nothing yesterday' },
-    { label: todaySession && !todaySession.finishedAt ? 'Continue workout' : 'Workout', icon: 'barbell-outline', onPress: openWorkout },
+    { primary: true, label: todaySession && !todaySession.finishedAt ? 'Continue workout' : 'Workout', icon: 'barbell-outline', onPress: openWorkout },
+    { label: 'Supplement', icon: 'medical-outline', onPress: () => afterSheet(() => setSupplement({ day: targetDay })) },
     { label: 'Medication dose', icon: 'medical-outline', onPress: () => afterSheet(() => (doseNow?.needsLog ? takenNow() : setDosing(true))),
       note: doseNow?.needsLog ? 'Due now' : undefined },
-    { label: 'Water 250 mL', icon: 'water-outline', onPress: () => afterSheet(() => addWater(250)) },
+    { primary: true, label: 'Water 250 mL', icon: 'water-outline', onPress: () => afterSheet(() => addWater(250)) },
     { label: 'Log a walk', icon: 'walk-outline', onPress: () => afterSheet(() => setWalking(true)) },
+    { label: 'Import body scan', icon: 'body-outline', onPress: () => afterSheet(() => setScanning(true)) },
+    { label: 'AI Coach', icon: 'sparkles-outline', onPress: () => afterSheet(() => setAiOpen(true)), note: 'ChatGPT & Gemini' },
     healthSupported && settings.healthConnected
       ? { label: 'Sync Health', icon: 'heart-outline', onPress: () => afterSheet(() => syncHealth()) }
       : { label: 'Weigh-in', icon: 'scale-outline', note: healthSupported ? 'Connect Apple Health' : 'From your iPhone soon' },
   ];
+
+  const aiData = useMemo(() => ({
+    today, entries: visible, goals, bodyGoals: settings.bodyGoals, workouts, records: healthRecords, drinks, doses, scans, notes,
+  }), [today, visible, goals, settings.bodyGoals, workouts, healthRecords, drinks, doses, scans, notes]);
+
+  function openQuickChatGpt() {
+    run(async () => {
+      const brief = buildAiBrief({ ...aiData, goal: settings.aiCoach?.goal, preset: 'week' });
+      await Linking.openURL(chatGptUrl(brief));
+      setToast({ message: 'Opened ChatGPT with your weekly brief' });
+    });
+  }
+
+  function openQuickGemini() {
+    run(async () => {
+      const brief = buildAiBrief({ ...aiData, goal: settings.aiCoach?.goal, preset: 'week' });
+      await Share.share({ title: 'NutriJournal AI Brief (for Gemini)', message: brief });
+      setToast({ message: 'Shared/copied your weekly brief for Gemini' });
+    });
+  }
 
   function startLog(day, meal, extra = {}) {
     if (onDay(day).some((entry) => entry.source === 'summary')) {
@@ -573,6 +639,17 @@ function Journal() {
     setToast({ message: editing ? 'Changes saved' : `Saved ${entry.name} to ${entry.meal}${entry.day === today ? '' : ' · ' + shortDay(entry.day)}` });
     return true;
   }
+
+  async function saveSupplement(entry, editing) {
+    await storage.putEntry(db, editing ? entry : stampTime(entry));
+    setSupplement(null);
+    setToast({ message: editing ? 'Supplement updated' : `Logged ${entry.name}` });
+    await reload();
+  }
+
+  const openSupplement = (entry) => setSupplement({ day: entry.day, editing: entry });
+  const supplementsFor = (day) => <SupplementCard entries={supplementLogs.filter((entry) => entry.day === day)}
+    onAdd={() => setSupplement({ day })} onOpen={openSupplement} />;
 
   // Logs every food of a saved meal at once. Resolves true once saved.
   async function saveMany(logged, name) {
@@ -620,6 +697,7 @@ function Journal() {
       await storage.hideEntry(db, entry.id);
       await reload();
       setOpen(null);
+      if (isSupplement(entry)) setSupplement(null);
       setToast({ message: `Removed ${entry.name}`, action: 'Undo', onAction: async () => {
         await storage.unhideEntry(db, entry.id);
         await reload();
@@ -834,13 +912,13 @@ function Journal() {
   return <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
     <StatusBar barStyle="light-content" backgroundColor={colors.background} />
     <View style={styles.grow}>
-      {tab === 'today' && <TodayScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={today} entries={onDay(today)} goals={goals} onOpen={setOpen}
+      {tab === 'today' && <TodayScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={today} entries={onDay(today)} supplements={supplementsFor(today)} goals={goals} onOpen={setOpen}
         onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })}
-        onSetGoals={() => setTab('settings')} onSaveMeal={setBuilding} onMealMenu={(group) => setMealTarget({ group, day: today })}
+        onSetGoals={openGoals} onSaveMeal={setBuilding} onMealMenu={(group) => setMealTarget({ group, day: today })}
         workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }}
         dashboard={<TodayDashboard totals={dayTotals(onDay(today))} goals={goals} empty={!onDay(today).length}
           water={waterToday} waterGoal={settings.bodyGoals?.water}
-          onSetGoals={() => setTab('settings')} />}
+          onSetGoals={openGoals} />}
         next={<NextUp protein={goals.protein ? { goal: goals.protein, eaten: todayTotals.protein.value ?? 0,
             left: goals.protein - (todayTotals.protein.value ?? 0) } : null}
           picks={proteinPicks(recents)} dose={doseNow} workout={workoutState(routine, today, todaySession)}
@@ -851,8 +929,8 @@ function Journal() {
         note={<DayNote note={noteFor(today)} onSave={(text) => saveNote(today, text)} />}
         body={<BodyCard day={today} records={healthRecords} doses={doses} connected={Boolean(settings.healthConnected)}
           supported={healthSupported} copied={settings.healthCopiedFrom} onConnect={connect} onLogDose={() => setDosing(true)} />} />}
-      {tab === 'diary' && <DiaryScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={diaryDay} today={today} entries={onDay(diaryDay)} goals={goals}
-        weekEntries={visible.filter((entry) => week.has(entry.day))} onSelectDay={setDiaryDay} onOpen={setOpen}
+      {tab === 'diary' && <DiaryScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={diaryDay} today={today} entries={onDay(diaryDay)} supplements={supplementsFor(diaryDay)} goals={goals}
+        history={visible} onRepeat={(group) => copyMeal(group, today)} weekEntries={[...visible, ...supplementLogs].filter((entry) => week.has(entry.day))} onSelectDay={setDiaryDay} onOpen={setOpen}
         onLog={(meal, mode) => startLog(diaryDay, meal, mode ? { mode } : {})} onCopy={() => copyToToday()} onSaveMeal={setBuilding}
         onMealMenu={(group) => setMealTarget({ group, day: diaryDay })}
         extras={{
@@ -869,17 +947,27 @@ function Journal() {
         onCustom={setCustomRange}
         training={{ routine, sessions: strength, walks, repulse: repulseWorkouts, onRemoveRepulse: removeRepulseWorkout, week: { ...trainingWeek, days: weekOf(today) },
           onEditRoutine: () => setEditingRoutine(true), onLogWalk: () => setWalking(true), onExercise: setExerciseView }}
+        onCoach={() => setAiOpen(true)}
+        supplements={<SupplementCard history entries={supplementLogs.filter((entry) => entry.day >= range.from && entry.day <= range.to)}
+          onAdd={() => setSupplement({ day: today })} onOpen={openSupplement} />}
+        weekly={<WeekSummaryCard goals={goals} thisWeek={weeks.thisWeek} lastWeek={weeks.lastWeek} />}
+        weight={<WeightCard records={healthRecords} scans={scans} goal={settings.bodyGoals} range={range} />}
         body={<>
-          <WeekSummaryCard goals={goals}
-            thisWeek={weeks.thisWeek} lastWeek={weeks.lastWeek} />
-          <WeightCard records={healthRecords} goal={settings.bodyGoals} range={range} />
           <BodyCompositionCard records={healthRecords} range={range} />
-          <BodyScansCard scans={scans} range={range} onAdd={() => setScanning(true)} />
-          <DosesCard doses={doses} schedule={doseSchedule} onLogDose={() => setDosing(true)} onTaken={takenNow}
-            onSchedule={() => setScheduling(true)} />
-        </>} />}
-      {tab === 'settings' && <SettingsScreen goals={goals} busy={busy} version={appBuild ? `${appVersion} (build ${appBuild})` : appVersion} bodyGoals={settings.bodyGoals}
+          <BodyScansCard scans={scans} range={range} onAdd={() => setScanning(true)}
+            onEdit={(scan) => { setEditingScan(scan); setScanning(true); }} />
+        </>}
+        medication={<DosesCard doses={doses} schedule={doseSchedule} onLogDose={() => setDosing(true)} onEditDose={setDosing} onTaken={takenNow}
+          onSchedule={() => setScheduling(true)} />} />}
+      {tab === 'settings' && <SettingsScreen initialPage={settingsPage}
+        connectionStatus={syncStatus.last?.error ? 'Phone sync needs attention' : syncStatus.last?.ok
+          ? `Phone sync · ${shortDay(localDay(new Date(syncStatus.last.ok)))} at ${clockTime(syncStatus.last.ok)}`
+          : settings.healthLastSync ? `Apple Health · ${shortDay(localDay(new Date(settings.healthLastSync)))} at ${clockTime(settings.healthLastSync)}`
+            : 'Phone sync, Apple Health, and scales'}
+        goals={goals} busy={busy} version={appBuild ? `${appVersion} (build ${appBuild})` : appVersion} bodyGoals={settings.bodyGoals}
         onSaveBodyGoals={(value) => run(async () => { await storage.writeSetting(db, 'bodyGoals', value); await reload(); })}
+        aiCoach={<AiCoachCard config={settings.aiCoach} onOpen={() => setAiOpen(true)}
+          onQuickChatGpt={openQuickChatGpt} onQuickGemini={openQuickGemini} />}
         sync={<SyncCard status={syncStatus} busy={busy} syncing={syncSlow} onStart={startSync} onJoin={() => setJoining(true)}
           onSyncNow={() => runSyncNow({ loud: true })} onShowCode={() => run(async () => setPairCode((await loadPairing())?.code ?? null))}
           onLeave={leaveSync} onErase={eraseSync} />}
@@ -896,7 +984,10 @@ function Journal() {
       <Toast key={toast?.message} message={toast?.message} action={toast?.action}
         onAction={() => { const action = toast.onAction; setToast(null); run(action); }} onHide={() => setToast(null)} />
     </View>
-    <TabBar tab={tab} onChange={setTab} onAdd={() => setAdding(true)} />
+    <TabBar tab={tab} onChange={changeTab} onAdd={() => setAdding(true)} />
+    {supplement ? <SupplementSheet key={supplement.editing?.id ?? supplement.day} day={supplement.day}
+      editing={supplement.editing} recent={recentSupplements} makeId={randomUUID} onSave={saveSupplement} onRemove={remove}
+      onClose={() => setSupplement(null)} /> : null}
     <QuickActions visible={adding} onClose={() => setAdding(false)} actions={quickActions} />
     <LogFoodSheet visible={Boolean(log)} day={log?.day ?? today} initialMeal={log?.meal} initialMode={log?.mode}
       initialFood={log?.food} editing={log?.editing} recents={recents} favorites={favorites} savedMeals={meals} makeId={randomUUID}
@@ -908,10 +999,13 @@ function Journal() {
       onRemove={remove} onFavorite={toggleFavorite}
       onEdit={(entry) => afterSheet(() => setLog({ day: entry.day, meal: entry.meal, editing: entry }))}
       onAgain={(entry) => startLog(today, entry.meal, { food: { ...toFood(entry), key: foodKey(entry) } })} />
-    <DoseSheet visible={dosing} last={doses.find((dose) => dose.origin === 'manual')} onClose={() => setDosing(false)} onSave={saveDose} />
+    <DoseSheet visible={Boolean(dosing)} editing={typeof dosing === 'object' ? dosing : null}
+      last={doses.find((dose) => dose.origin === 'manual')} onClose={() => setDosing(false)} onSave={saveDose} />
     <MealActionsSheet target={mealTarget} today={today} onClose={() => setMealTarget(null)}
       onSave={(group) => { setMealTarget(null); afterSheet(() => setBuilding(group)); }} onCopy={copyMeal} onMove={moveMeal} onRemove={removeMeal} />
-    <ScanSheet visible={scanning} today={today} onClose={() => setScanning(false)} onSave={saveScan} />
+    {Platform.OS === 'android'
+      ? <IncomingScan onReport={showIncomingScan} onError={incomingScanError} /> : null}
+    <ScanSheet visible={scanning} today={today} incoming={incomingScan} editing={editingScan} onClose={closeScan} onSave={saveScan} />
     <MacroFillSheet visible={filling} groups={macroGaps} onClose={() => setFilling(false)} onApply={applyMacros} />
     <DoseScheduleSheet visible={scheduling} schedule={doseSchedule} last={doses[0]} onClose={() => setScheduling(false)}
       onSave={saveDoseSchedule} onRemove={removeDoseSchedule} />
@@ -922,6 +1016,9 @@ function Journal() {
       onDiscard={discardWorkout} onClose={() => setWorkout(null)} />
     <ImportReview visible={Boolean(review)} parsed={review?.parsed} plan={review?.plan} selected={selected} busy={busy}
       onToggle={(id) => setSelected({ ...selected, [id]: !selected[id] })} onCancel={() => setReview(null)} onConfirm={finishImport} />
+    <AiCoachSheet visible={aiOpen} onClose={() => setAiOpen(false)} data={aiData} config={settings.aiCoach}
+      onSaveConfig={(value) => run(async () => { await storage.writeSetting(db, 'aiCoach', value); await reload(); })}
+      onToast={(message) => setToast({ message })} />
   </SafeAreaView>;
 }
 
@@ -962,9 +1059,11 @@ const styles = StyleSheet.create({
   tab: { flex: 1, minHeight: touch + 8, alignItems: 'center', justifyContent: 'center', gap: 2 },
   addSlot: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   add: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  actionGroup: { gap: space.sm },
+  primaryAction: { width: '25%' },
   actions: { flexDirection: 'row', flexWrap: 'wrap', rowGap: space.md },
-  action: { width: '33.33%', alignItems: 'center', gap: 6, paddingVertical: space.sm, minHeight: 104 },
-  actionIcon: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
+  action: { width: '33.33%', alignItems: 'center', gap: 6, paddingVertical: space.sm, minHeight: 78 },
+  actionIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
   center: { textAlign: 'center' },
   syncPill: { position: 'absolute', top: space.sm, alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: space.sm,
     paddingHorizontal: space.md, paddingVertical: space.sm, borderRadius: 999, backgroundColor: colors.elevated,

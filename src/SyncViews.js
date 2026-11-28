@@ -74,7 +74,7 @@ export function PairingSheet({ code, onClose }) {
   return <Sheet visible onClose={onClose} title="Pair your other phone" subtitle="Keep this code private: it unlocks your synced data"
     footer={<Button kind="primary" onPress={onClose}>Done</Button>}>
     <View style={ui.center}><QRCode value={code} /></View>
-    <T variant="caption">On the other phone, open Settings › Sync between phones › Join, then scan this code. Or type it in:</T>
+    <T variant="caption">On the other phone, open Settings → Connections → Sync between phones → Join, then scan this code. Or type it in:</T>
     <Card style={styles.code}><T selectable style={styles.mono}>{code}</T></Card>
   </Sheet>;
 }
@@ -98,14 +98,16 @@ export function JoinSheet({ visible, onClose, onJoin }) {
     }
   }
   return <Sheet visible={visible} onClose={onClose} title="Join sync" subtitle="Scan the code shown on your other phone"
+    onCloseOverlay={() => setScanning(false)} overlay={scanning ? <Scanner kind="qr" title="Scan pairing code" hint="Point at the pairing code on your other phone"
+      accept={(data) => data.startsWith('NJ1-')} onClose={() => setScanning(false)} onType={() => setScanning(false)}
+      onError={() => { setScanning(false); setError('Could not start the camera. You can type the code below.'); }}
+      onScan={(data) => { setScanning(false); setCode(data); submit(data); }} /> : null}
     footer={<Button kind="primary" icon="checkmark" onPress={() => submit(code)} disabled={!code.trim()}>Join with this code</Button>}>
     <Button icon="scan-outline" onPress={scan}>Scan the QR code</Button>
     <Field label="Or type the code" value={code} onChangeText={setCode} placeholder="NJ1-…" autoCapitalize="none" autoCorrect={false} />
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
     <T variant="caption">Data on this phone stays and is added to the sync. Your other phone's data arrives in a minute or two.</T>
-    <Scanner visible={scanning} kind="qr" title="Scan pairing code" hint="Point at the pairing code on your other phone"
-      accept={(data) => data.startsWith('NJ1-')} onClose={() => setScanning(false)} onType={() => setScanning(false)}
-      onScan={(data) => { setScanning(false); setCode(data); submit(data); }} />
+
   </Sheet>;
 }
 

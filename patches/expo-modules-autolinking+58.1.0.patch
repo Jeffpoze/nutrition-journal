@@ -1,0 +1,28 @@
+diff --git a/node_modules/expo-modules-autolinking/src/platforms/apple/moduleScanner.ts b/node_modules/expo-modules-autolinking/src/platforms/apple/moduleScanner.ts
+--- a/node_modules/expo-modules-autolinking/src/platforms/apple/moduleScanner.ts
++++ b/node_modules/expo-modules-autolinking/src/platforms/apple/moduleScanner.ts
+@@ -197,6 +197,10 @@
+     ) {
+       continue;
+     }
++    // AppContext registers this internal module itself.
++    if (module.name === 'CoreModule' && module.file.endsWith('/expo-modules-core/ios/Core/Modules/CoreModule.swift')) {
++      continue;
++    }
+     if (module.accessLevel !== 'public' && module.accessLevel !== 'open') {
+       // Only `internal` warns: it's the default, so likely a mistake. A lower level is an opt-out.
+       if (module.accessLevel === 'internal' && !warnedClasses.has(module.file + module.name)) {
+diff --git a/node_modules/expo-modules-autolinking/build/platforms/apple/moduleScanner.js b/node_modules/expo-modules-autolinking/build/platforms/apple/moduleScanner.js
+--- a/node_modules/expo-modules-autolinking/build/platforms/apple/moduleScanner.js
++++ b/node_modules/expo-modules-autolinking/build/platforms/apple/moduleScanner.js
+@@ -164,6 +164,10 @@
+         if (!module1.platforms?.length || targetPlatformName && !module1.platforms.includes(targetPlatformName)) {
+             continue;
+         }
++        // AppContext registers this internal module itself.
++        if (module1.name === 'CoreModule' && module1.file.endsWith('/expo-modules-core/ios/Core/Modules/CoreModule.swift')) {
++            continue;
++        }
+         if (module1.accessLevel !== 'public' && module1.accessLevel !== 'open') {
+             // Only `internal` warns: it's the default, so likely a mistake. A lower level is an opt-out.
+             if (module1.accessLevel === 'internal' && !warnedClasses.has(module1.file + module1.name)) {

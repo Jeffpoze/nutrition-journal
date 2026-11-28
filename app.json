@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Nutrition Journal",
+    "name": "NutriJournal",
     "slug": "nutrition-journal",
     "version": "0.4.4",
     "orientation": "portrait",
@@ -19,7 +19,7 @@
       "versionCode": 5,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0E1A16",
+        "backgroundColor": "#F4FAF3",
         "monochromeImage": "./assets/monochrome-icon.png"
       },
       "allowBackup": false
@@ -57,7 +57,7 @@
         "expo-splash-screen",
         {
           "image": "./assets/splash-icon.png",
-          "imageWidth": 160,
+          "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#0E1A16"
         }

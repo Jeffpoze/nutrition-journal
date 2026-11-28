@@ -1,4 +1,6 @@
 const { validDay, nutrients } = require('./diary');
+const { sameScan } = require('./scans');
+const { isSupplement, supplementUnits } = require('./supplements');
 
 // 1: entries (v0.2.0). 2: favorites and settings. 3: workouts, doses and Apple Health samples (v0.3.0).
 // Drinks and day notes (v0.4.0) are optional lists, so format 3 still describes them.
@@ -37,6 +39,9 @@ function validEntry(entry) {
     && typeof entry.day === 'string' && validDay(entry.day)
     && typeof entry.name === 'string' && entry.name.trim().length > 0
     && sources.has(entry.source)
+    && (!isSupplement(entry) || (entry.source === 'manual' && Number.isFinite(entry.servings) && entry.servings > 0
+      && (entry.strength == null || (typeof entry.strength === 'number' && entry.strength > 0
+        && Number.isFinite(entry.strength * entry.servings) && supplementUnits.includes(entry.unit)))))
     && text(entry.meal) && text(entry.amount) && text(entry.time)
     && Object.keys(nutrients).every((key) => entry[key] == null
       || (typeof entry[key] === 'number' && Number.isFinite(entry[key]) && entry[key] >= 0));
@@ -85,7 +90,7 @@ function restorePlan(backup, existing) {
     if (local && entry.hidden && !local.hidden) hide.push(local);
   }
   const hidden = new Set(hide.map((entry) => entry.id));
-  existing.filter((entry) => !entry.hidden && !hidden.has(entry.id)).forEach(show);
+  existing.filter((entry) => !entry.hidden && !isSupplement(entry) && !hidden.has(entry.id)).forEach(show);
   const add = [];
   const conflicts = [];
   let unchanged = 0;
@@ -97,7 +102,7 @@ function restorePlan(backup, existing) {
       if (!hidden.has(entry.id)) unchanged++;
       continue;
     }
-    if (!entry.hidden) {
+    if (!entry.hidden && !isSupplement(entry)) {
       const day = visible.get(entry.day) ?? [];
       if (day.some((other) => other.source === 'summary') || (entry.source === 'summary' && day.length)) {
         conflicts.push(entry);
@@ -116,6 +121,7 @@ function restoreExtras(backup, { favorites, settings, workouts = [], doses = [],
   const ids = (items) => new Set(items.map((item) => item.id));
   const workoutIds = ids(workouts);
   const doseIds = ids(doses);
+  const seenScans = [...scans];
   return {
     favorites: backup.favorites.filter((food) => !known.has(food.key)),
     // Workouts and doses already here keep this phone's version. Health samples are copies of Apple Health, so they are refreshed.
@@ -123,7 +129,11 @@ function restoreExtras(backup, { favorites, settings, workouts = [], doses = [],
     doses: backup.doses.filter((item) => !doseIds.has(item.id)),
     meals: (backup.meals ?? []).filter((item) => !ids(meals).has(item.id)),
     drinks: (backup.drinks ?? []).filter((item) => !ids(drinks).has(item.id)),
-    scans: (backup.scans ?? []).filter((item) => !ids(scans).has(item.id)),
+    scans: (backup.scans ?? []).filter((item) => {
+      if (seenScans.some((saved) => sameScan(saved, item))) return false;
+      seenScans.push(item);
+      return true;
+    }),
     notes: (backup.notes ?? []).filter((item) => !ids(notes).has(item.id)),
     health: backup.health,
     settings: Object.fromEntries(Object.entries(backup.settings).filter(([key]) => !(key in settings))),

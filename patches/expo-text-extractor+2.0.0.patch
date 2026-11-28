@@ -1,0 +1,78 @@
+diff --git a/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift b/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift
+--- a/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift
++++ b/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift
+@@ -4,36 +4,50 @@
+ public class ExpoTextExtractorModule: Module {
+     public func definition() -> ModuleDefinition {
+         Name("ExpoTextExtractor")
++        Constant("isSupported") { true }
+ 
+-        Constants([
+-            "isSupported": true
+-        ])
++        AsyncFunction("extractTextFromImage") { (url: URL) in
++            try self.recognize(url).map(\.text)
++        }
+ 
+-        AsyncFunction("extractTextFromImage") { (url: URL, promise: Promise) in
+-            do {
+-                let imageData = try Data(contentsOf: url)
+-                let image = UIImage(data: imageData)
+-                guard let cgImage = image?.cgImage else {
+-                    throw Exception.init(name: "err", description: "err")
+-                }
++        AsyncFunction("extractTextLayoutsFromImage") { (url: URL) in
++            let observations = try self.recognize(url)
++            return [observations.map(\.text), self.readRows(observations)]
++        }
++    }
+ 
+-                let requestHandler = VNImageRequestHandler(cgImage: cgImage)
+-                let request = VNRecognizeTextRequest { (request, error ) in
+-                    guard let observations = request.results as? [VNRecognizedTextObservation] else {
+-                        return promise.resolve([])
+-                    }
++    private struct TextBox {
++        let text: String
++        let bounds: CGRect
++    }
+ 
+-                    let recognizedTexts = observations.compactMap { observation in
+-                        observation.topCandidates(1).first?.string
+-                    }
++    private func recognize(_ url: URL) throws -> [TextBox] {
++        let imageData = try Data(contentsOf: url)
++        guard let image = UIImage(data: imageData)?.cgImage else {
++            throw Exception.init(name: "Image error", description: "Could not open the report image.")
++        }
++        let request = VNRecognizeTextRequest()
++        request.recognitionLevel = .accurate
++        try VNImageRequestHandler(cgImage: image).perform([request])
++        return (request.results ?? []).compactMap { observation in
++            guard let text = observation.topCandidates(1).first?.string else { return nil }
++            return TextBox(text: text, bounds: observation.boundingBox)
++        }
++    }
+ 
+-                    promise.resolve(recognizedTexts)
+-                }
+-
+-                try requestHandler.perform([request])
+-            } catch {
+-                promise.reject(error)
++    // PDF tables often come back in column order. Group nearby baselines before reading each row left to right.
++    private func readRows(_ items: [TextBox]) -> [String] {
++        var rows: [[TextBox]] = []
++        for item in items.sorted(by: { $0.bounds.midY > $1.bounds.midY }) {
++            if let start = rows.last?.first,
++               abs(start.bounds.midY - item.bounds.midY) <= min(start.bounds.height, item.bounds.height) * 0.55 {
++                rows[rows.count - 1].append(item)
++            } else {
++                rows.append([item])
+             }
++        }
++        return rows.map { row in
++            row.sorted(by: { $0.bounds.minX < $1.bounds.minX }).map(\.text).joined(separator: " ")
+         }
+     }
+ }

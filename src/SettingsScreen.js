@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Keyboard, StyleSheet, Switch, View } from 'react-native';
+import { BackHandler, Image, Keyboard, StyleSheet, Switch, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, space } from './theme';
-import { Button, Card, Chip, Field, Notice, Press, Row, T, styles as ui } from './ui';
+import { Button, Card, Chip, Field, IconButton, Notice, Press, Row, T, styles as ui } from './ui';
 import { Screen } from './screens';
 import { Sheet } from './components';
 import { readGoals } from './foods';
@@ -61,7 +61,7 @@ function BodyGoals({ value, onSave }) {
 export function RemindersCard({ choices, routine, doseSchedule, onChange }) {
   const rows = [
     { kind: 'workout', icon: 'barbell-outline', title: 'Workout reminders', body: `${routine.name}: ${scheduleText(routine)}` },
-    { kind: 'dose', icon: 'medical-outline', title: 'Dose reminder', body: doseSchedule ? doseScheduleText(doseSchedule) : 'Set a weekly schedule on Progress › Medication first', disabled: !doseSchedule },
+    { kind: 'dose', icon: 'medical-outline', title: 'Dose reminder', body: doseSchedule ? doseScheduleText(doseSchedule) : 'Set a weekly schedule in Progress → Body → Medication', disabled: !doseSchedule },
   ];
   return <Card padded={false}>
     {rows.map((row, index) => <View key={row.kind}>
@@ -79,7 +79,19 @@ export function RemindersCard({ choices, routine, doseSchedule, onChange }) {
   </Card>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, reminders, imported = 0 }) {
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, aiCoach, reminders, imported = 0, initialPage, connectionStatus }) {
+  const [page, setPage] = useState(initialPage ?? null);
+  useEffect(() => {
+    if (!page) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => { setPage(null); return true; });
+    return () => subscription.remove();
+  }, [page]);
+  const pages = [
+    { id: 'goals', title: 'Goals', icon: 'flag-outline', body: 'Nutrition, hydration, and target weight' },
+    { id: 'connections', title: 'Connections', icon: 'sync-outline', body: connectionStatus },
+    { id: 'reminders', title: 'Reminders', icon: 'notifications-outline', body: 'Workouts and medication doses' },
+    { id: 'data', title: 'Data & Backup', icon: 'folder-outline', body: 'Cronometer imports, backups, and restore' },
+  ];
   const [draft, setDraft] = useState({});
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -98,7 +110,16 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
       setError(problem.message);
     }
   }
-  return <Screen title="Settings">
+  return <Screen key={page ?? 'settings'} title={pages.find((item) => item.id === page)?.title ?? 'Settings'}
+    right={page ? <IconButton icon="chevron-back" label="Back to Settings" onPress={() => setPage(null)} /> : null}>
+    {!page ? <>
+      <Card padded={false}>{pages.map((item, index) => <View key={item.id}>
+        {index ? <View style={styles.divider} /> : null}
+        <SettingRow icon={item.icon} title={item.title} body={item.body} onPress={() => setPage(item.id)} />
+      </View>)}</Card>
+      <T variant="caption" style={ui.center}>NutriJournal {version}</T>
+    </> : null}
+    {page === 'goals' ? <>
     <Card>
       <T weight="semibold">Daily goals</T>
       <T variant="caption">Leave a goal blank to track without one. Goals stay on this phone and in your backups.</T>
@@ -114,7 +135,8 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
       </Button>
     </Card>
     <BodyGoals value={bodyGoals} onSave={onSaveBodyGoals} />
-    <T variant="caption" weight="semibold" style={styles.section}>YOUR DATA</T>
+    </> : null}
+    {page === 'data' ? <>
     <Card padded={false}>
       {imported ? <View style={styles.moved}>
         <Notice icon="checkmark-circle-outline" tone={colors.accent}>
@@ -131,18 +153,15 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
       <SettingRow icon="refresh-outline" title="Restore backup"
         body="Merges a backup into this diary. Nothing here is deleted except entries removed in the backup." onPress={onRestore} disabled={busy} />
     </Card>
-    <T variant="caption" weight="semibold" style={styles.section}>REMINDERS ON THIS PHONE</T>
-    {reminders}
-    <T variant="caption" weight="semibold" style={styles.section}>CONNECTIONS</T>
-    {sync}
-    {health}
-    <FoodScaleCard />
     <View style={styles.about}>
       <Image source={require('../assets/wordmark.png')} style={styles.wordmark} resizeMode="contain"
         accessibilityLabel="NutriJournal" />
       <T variant="caption" style={ui.center}>Version {version} · Your diary is stored on this phone. Barcode lookups and product searches send only the barcode or search words to Open Food Facts.</T>
       <T variant="caption" style={ui.center}>Food data: Canadian Nutrient File 2015, Health Canada (Open Government Licence – Canada) · USDA FoodData Central SR Legacy (public domain) · Open Food Facts (Open Database License).</T>
     </View>
+    </> : null}
+    {page === 'reminders' ? reminders : null}
+    {page === 'connections' ? <>{sync}{health}<FoodScaleCard />{aiCoach}</> : null}
   </Screen>;
 }
 
@@ -187,7 +206,6 @@ export function ImportReview({ visible, parsed, plan, selected, onToggle, onCanc
 
 const styles = StyleSheet.create({
   tabular: { fontVariant: ['tabular-nums'] },
-  section: { marginTop: space.sm, marginBottom: -space.sm, marginLeft: space.xs, letterSpacing: 0.6 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm + 4 },
   cell: { flexBasis: '46%', flexGrow: 1 },
   settingRow: { minHeight: 64, paddingHorizontal: space.md, paddingVertical: space.sm + 4, flexDirection: 'row',
@@ -196,7 +214,7 @@ const styles = StyleSheet.create({
   moved: { padding: space.md, paddingBottom: 0 },
   reminder: { paddingHorizontal: space.md, paddingVertical: space.sm + 4, minHeight: 64 },
   about: { alignItems: 'center', gap: space.sm, paddingVertical: space.md },
-  wordmark: { width: 200, height: 67, opacity: 0.9 },
+  wordmark: { width: 228, height: 60 },
   stats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   stat: { flexGrow: 1, minWidth: 64, padding: space.sm + 4, borderRadius: 14, backgroundColor: colors.elevated },
   review: { backgroundColor: colors.elevated, gap: space.sm },

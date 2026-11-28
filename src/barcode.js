@@ -1,14 +1,14 @@
 const fields = ['product_name', 'product_name_en', 'product_name_fr', 'brands', 'quantity', 'serving_size', 'serving_quantity', 'nutriments'];
 const KJ_PER_KCAL = 4.184;
 
-async function lookupBarcode(code) {
+async function lookupBarcode(code, { allProducts = false } = {}) {
   if (!/^\d{8,14}$/.test(code)) throw new Error('Scan or enter an 8–14 digit food barcode.');
   const api = 'https://world.openfoodfacts.org/api/v2/product/';
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   let response;
   try {
-    response = await fetch(api + code + '.json?fields=' + fields.join(','), {
+    response = await fetch(api + code + '.json?fields=' + fields.join(',') + (allProducts ? '&product_type=all' : ''), {
       headers: { 'User-Agent': 'NutritionJournal/0.2 (personal food diary)' },
       signal: controller.signal,
     });

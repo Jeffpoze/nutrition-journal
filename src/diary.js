@@ -1,3 +1,4 @@
+const { isSupplement } = require('./supplements');
 const normalize = (value) => value.trim().replace(/\s+/g, ' ').toLowerCase();
 const nutrients = {
   kcal: ['energy (kcal)', 'calories (kcal)'],
@@ -121,7 +122,7 @@ function parseCronometer(text) {
 }
 
 function overlaps(a, b) {
-  if (a.day !== b.day) return false;
+  if (a.day !== b.day || isSupplement(a) || isSupplement(b)) return false;
   if (a.source === 'summary' || b.source === 'summary') return true;
   return normalize(a.name) === normalize(b.name)
     && (normalize(a.meal) === normalize(b.meal)
@@ -132,7 +133,7 @@ function importPlan(items, existing) {
   const byId = new Map(existing.map((item) => [item.id, item]));
   const byDay = new Map();
   for (const item of existing) {
-    if (item.hidden) continue;
+    if (item.hidden || isSupplement(item)) continue;
     const day = byDay.get(item.day) ?? [];
     day.push(item);
     byDay.set(item.day, day);

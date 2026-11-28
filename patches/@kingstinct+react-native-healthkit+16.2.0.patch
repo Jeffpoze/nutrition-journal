@@ -1,0 +1,128 @@
+diff --git a/node_modules/@kingstinct/react-native-healthkit/ReactNativeHealthkit.podspec b/node_modules/@kingstinct/react-native-healthkit/ReactNativeHealthkit.podspec
+--- a/node_modules/@kingstinct/react-native-healthkit/ReactNativeHealthkit.podspec
++++ b/node_modules/@kingstinct/react-native-healthkit/ReactNativeHealthkit.podspec
+@@ -45,6 +45,7 @@
+     :name => '[ReactNativeHealthkit] Fix Swift 6.2 CxxConvertibleToBool',
+     :script => "perl -i -pe 's/Bool\\(fromCxx: cachedCxxPart\\)/cachedCxxPart.use_count() > 0/g' \"${PODS_TARGET_SRCROOT}/nitrogen/generated/ios/swift/\"*Spec_cxx.swift 2>/dev/null || true",
+     :execution_position => :before_compile,
++    :always_out_of_date => "1",
+   }
+ 
+   # The three packages are released in lockstep on a single version (changesets
+diff --git a/node_modules/@kingstinct/react-native-healthkit/ios/MedicationModule.swift b/node_modules/@kingstinct/react-native-healthkit/ios/MedicationModule.swift
+--- a/node_modules/@kingstinct/react-native-healthkit/ios/MedicationModule.swift
++++ b/node_modules/@kingstinct/react-native-healthkit/ios/MedicationModule.swift
+@@ -102,7 +102,7 @@
+       sourceRevision: serializeSourceRevision(sample.sourceRevision),
+       device: serializeDevice(hkDevice: sample.device),
+       metadata: {
+-        var meta = serializeMetadata(sample.metadata)
++        let meta = serializeMetadata(sample.metadata)
+         if let nick = info?.nickname {
+           meta.setString(key: "HKMedicationNickname", value: nick)
+         }
+diff --git a/node_modules/@kingstinct/react-native-healthkit/ios/ElectrocardiogramModule.swift b/node_modules/@kingstinct/react-native-healthkit/ios/ElectrocardiogramModule.swift
+--- a/node_modules/@kingstinct/react-native-healthkit/ios/ElectrocardiogramModule.swift
++++ b/node_modules/@kingstinct/react-native-healthkit/ios/ElectrocardiogramModule.swift
+@@ -53,27 +53,38 @@
+ 
+     // Stream measurements
+     let q = HKElectrocardiogramQuery(sample) { _, result in
++      let event: Result<(time: TimeInterval, voltage: Double)?, Error>
++      switch result {
++      case .error(let error):
++        event = .failure(error)
++
++      case .measurement(let measurement):
++        // Read the HealthKit object on the query callback and forward only the voltage.
++        guard let voltage = measurement.quantity(for: .appleWatchSimilarToLeadI)?.doubleValue(for: .volt())
++        else { return }
++        event = .success((measurement.timeSinceSampleStart, voltage))
++
++      case .done:
++        event = .success(nil)
++
++      @unknown default:
++        event = .failure(runtimeErrorWithPrefix("HKElectrocardiogramQuery received unknown result type"))
++      }
++
+       DispatchQueue.main.async {
+-        switch result {
+-        case .error(let error):
++        switch event {
++        case .failure(let error):
+           continuation.resume(throwing: error)
+ 
+-        case .measurement(let m):
+-          // Lead I-like from Apple Watch
+-          if let v = m.quantity(for: .appleWatchSimilarToLeadI)?.doubleValue(for: .volt()) {
+-            let item = ElectrocardiogramVoltage(
+-              timeSinceSampleStart: m.timeSinceSampleStart,
+-              voltage: v,
+-              lead: ElectrocardiogramLead(fromString: "appleWatchSimilarToLeadI")!
+-            )
+-            all.append(item)
+-          }
++        case .success(.some(let measurement)):
++          all.append(ElectrocardiogramVoltage(
++            timeSinceSampleStart: measurement.time,
++            voltage: measurement.voltage,
++            lead: ElectrocardiogramLead(fromString: "appleWatchSimilarToLeadI")!
++          ))
+ 
+-        case .done:
++        case .success(.none):
+           continuation.resume(returning: all)
+-        @unknown default:
+-          continuation.resume(
+-            throwing: runtimeErrorWithPrefix("HKElectrocardiogramQuery received unknown result type"))
+         }
+       }
+     }
+diff --git a/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/FilterForWorkouts.swift b/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/FilterForWorkouts.swift
+--- a/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/FilterForWorkouts.swift
++++ b/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/FilterForWorkouts.swift
+@@ -153,7 +153,7 @@
+   
+   @inline(__always)
+   var workoutActivityType: WorkoutActivityType? {
+-    return self.__workoutActivityType.has_value() ? self.__workoutActivityType.pointee : nil
++    return self.__workoutActivityType.value
+   }
+   
+   @inline(__always)
+diff --git a/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/FilterForWorkoutsBase.swift b/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/FilterForWorkoutsBase.swift
+--- a/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/FilterForWorkoutsBase.swift
++++ b/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/FilterForWorkoutsBase.swift
+@@ -81,7 +81,7 @@
+ 
+   @inline(__always)
+   var workoutActivityType: WorkoutActivityType? {
+-    return self.__workoutActivityType.has_value() ? self.__workoutActivityType.pointee : nil
++    return self.__workoutActivityType.value
+   }
+   
+   @inline(__always)
+diff --git a/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/PredicateWithMetadataKey.swift b/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/PredicateWithMetadataKey.swift
+--- a/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/PredicateWithMetadataKey.swift
++++ b/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/PredicateWithMetadataKey.swift
+@@ -52,7 +52,7 @@
+   
+   @inline(__always)
+   var operatorType: ComparisonPredicateOperator? {
+-    return self.__operatorType.has_value() ? self.__operatorType.pointee : nil
++    return self.__operatorType.value
+   }
+   
+   @inline(__always)
+diff --git a/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/WorkoutConfiguration.swift b/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/WorkoutConfiguration.swift
+--- a/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/WorkoutConfiguration.swift
++++ b/node_modules/@kingstinct/react-native-healthkit/nitrogen/generated/ios/swift/WorkoutConfiguration.swift
+@@ -35,6 +35,6 @@
+   
+   @inline(__always)
+   var locationType: WorkoutSessionLocationType? {
+-    return self.__locationType.has_value() ? self.__locationType.pointee : nil
++    return self.__locationType.value
+   }
+ }

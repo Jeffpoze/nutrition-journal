@@ -8,6 +8,7 @@ import { Button, Card, Field, IconButton, Notice, Press, Progress, Row, T, style
 import { addSet, lastPerformance, progress, removeSet, setsText, toggleDone } from './training';
 import { shortDay } from './format';
 import { RestTimer } from './TrainingViews';
+import { ExerciseIcon } from './ItemIcons';
 
 const REST = 45;
 
@@ -39,6 +40,7 @@ function ExerciseCard({ exercise, index, last, open, onOpen, onToggle, onAddSet,
         </View>
       </Press>
       <Press onPress={onOpen} label={`${exercise.name} details`} hint={open ? 'Collapses' : 'Shows sets and last time'} style={styles.exerciseTitle}>
+        <ExerciseIcon name={exercise.name} />
         <View style={ui.grow}>
           <T weight="semibold" color={exercise.done ? colors.secondary : colors.text}>{exercise.name}</T>
           <T variant="caption">{exercise.reps} reps · {exercise.targets}</T>

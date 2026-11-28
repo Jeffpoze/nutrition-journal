@@ -1,0 +1,14 @@
+diff --git a/node_modules/react-native/scripts/react-native-xcode.sh b/node_modules/react-native/scripts/react-native-xcode.sh
+--- a/node_modules/react-native/scripts/react-native-xcode.sh
++++ b/node_modules/react-native/scripts/react-native-xcode.sh
+@@ -200,7 +200,9 @@
+   if [[ $DEV == true ]]; then
+     EXTRA_COMPILER_ARGS=-Og
+   else
+-    EXTRA_COMPILER_ARGS=-O
++    # React Native installs globals at runtime; ESLint checks the application source.
++    # Metro and React Native also bundle eval-based development helpers.
++    EXTRA_COMPILER_ARGS="-O -Wno-undefined-variable -Wno-direct-eval"
+   fi
+   if [[ $EMIT_SOURCEMAP == true ]]; then
+     EXTRA_COMPILER_ARGS="$EXTRA_COMPILER_ARGS -output-source-map"

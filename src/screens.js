@@ -1,20 +1,24 @@
-import React, { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, gutter, radius, space } from './theme';
 import { RangePicker } from './DateField';
-import { Button, Card, Empty, IconButton, Notice, Press, Progress, Row, T, styles as ui } from './ui';
+import { Button, Card, Empty, Field, IconButton, Notice, Press, Progress, Row, Segmented, T, styles as ui } from './ui';
 import { MealList, NutritionSummary, Sheet } from './components';
-import { CalorieBars, NutrientIcon } from './charts';
+import { ExerciseIcon } from './ItemIcons';
+import { NutritionBars, NutrientIcon } from './charts';
 import { dayTotals, groupByMeal, shiftDay, weekOf } from './foods';
 import { repulseEnergy } from './repulse';
 import { dayNames, isScheduled, lastPerformance, nextScheduled, progress, scheduleText, setsText, walkText } from './training';
-import { dayNumber, labels, longDay, number, shortDay, units, weekday } from './format';
+import { dayNumber, formatDate, labels, longDay, number, shortDay, units, weekday } from './format';
 
-export function Screen({ title, subtitle, right, children, footer }) {
+export function Screen({ brand, title, subtitle, right, children, footer, sticky }) {
   return <KeyboardAvoidingView style={ui.grow} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+    <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+      stickyHeaderIndices={sticky ? [1] : undefined}>
+      <View>
+      {brand ? <View style={styles.brandRow}>{brand}</View> : null}
       <Row style={styles.header}>
         <View style={ui.grow}>
           <T variant="title" accessibilityRole="header">{title}</T>
@@ -22,6 +26,8 @@ export function Screen({ title, subtitle, right, children, footer }) {
         </View>
         {right}
       </Row>
+      </View>
+      {sticky ? <View style={styles.sticky}>{sticky}</View> : null}
       {children}
     </ScrollView>
     {footer ? <View style={styles.footer}>{footer}</View> : null}
@@ -68,6 +74,8 @@ export function WorkoutCard({ routine, day, session, week, onStart }) {
   </Card>;
 }
 
+const workoutImportTime = formatDate({ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
 function RepulseWorkouts({ workouts = [], day, totals, onRemove }) {
   const entries = day ? workouts.filter((w) => w.day === day) : workouts;
   if (!entries.length) return null;
@@ -81,25 +89,32 @@ function RepulseWorkouts({ workouts = [], day, totals, onRemove }) {
         <T variant="caption">{[!day && shortDay(w.day), w.minutes != null && w.minutes + ' min',
           w.activeCalories != null && w.activeCalories + ' estimated kcal', w.avgHeartRate != null && w.avgHeartRate + ' bpm avg',
           w.distance != null && w.distance + ' ' + w.unit, w.steps != null && w.steps + ' steps', 'from REPULSE'].filter(Boolean).join(' · ')}</T>
+        {w.importedAt ? <T variant="caption">Synced {workoutImportTime(w.importedAt)}</T> : null}
       </View>
       {onRemove ? <IconButton icon="trash-outline" label="Remove REPULSE workout" onPress={() => onRemove(w)} /> : null}
     </Row>)}
   </Card>;
 }
 
-export function TodayScreen({ repulse, onRemoveRepulse, day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal, onMealMenu, next, water, note }) {
+export function TodayScreen({ repulse, onRemoveRepulse, day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal, onMealMenu, next, water, note, supplements }) {
   const visible = entries.filter((entry) => !entry.hidden);
   const totals = dayTotals(visible);
   const summary = visible.find((entry) => entry.source === 'summary');
-  return <Screen title="Today" subtitle={longDay(day)}
-    right={<IconButton icon="barcode-outline" label="Scan a barcode" onPress={onScan} filled tone={colors.accent} />}>
+  return <Screen
+    brand={<Image source={require('../assets/wordmark.png')} style={styles.brandWordmark} resizeMode="contain" accessibilityLabel="NutriJournal" />}
+    title="Today" subtitle={longDay(day)}>
     {dashboard ?? <NutritionSummary totals={totals} goals={goals} empty={!visible.length} onSetGoals={onSetGoals} />}
-    <RepulseWorkouts workouts={repulse} day={day} totals={totals} onRemove={onRemoveRepulse} />
+    {!summary ? <Row style={styles.todayActions}>
+      <Button style={ui.grow} kind="primary" icon="add" onPress={() => onLog()}>Log food</Button>
+      <Button style={ui.grow} icon="barcode-outline" onPress={onScan}>Scan</Button>
+    </Row> : null}
     {next}
+    <RepulseWorkouts workouts={repulse} day={day} totals={totals} onRemove={onRemoveRepulse} />
     {!next && workout ? <WorkoutCard {...workout} day={day} /> : null}
     {summary ? <Notice>This date uses a Cronometer daily total, so individual foods can't be added.</Notice> : null}
     <MealList groups={groupByMeal(visible)} onOpen={onOpen} onAdd={summary ? null : (meal) => onLog(meal)} showEmpty={!summary}
       onSaveMeal={onSaveMeal} onMealMenu={onMealMenu} />
+    {supplements}
     {water}
     {note}
     {body}
@@ -122,8 +137,9 @@ function WeekStrip({ day, today, onSelect, logged }) {
   </Row>;
 }
 
-export function DiaryScreen({ repulse, onRemoveRepulse, day, today, entries, weekEntries, goals, onSelectDay, onLog, onOpen, onCopy, onSaveMeal, onMealMenu, extras }) {
+export function DiaryScreen({ repulse, onRemoveRepulse, day, today, entries, weekEntries, goals, onSelectDay, onLog, onOpen, onCopy, onSaveMeal, onMealMenu, extras, history, onRepeat, supplements }) {
   const [picking, setPicking] = useState(false);
+  const [searching, setSearching] = useState(false);
   const visible = entries.filter((entry) => !entry.hidden);
   const logged = new Set(weekEntries.filter((entry) => !entry.hidden).map((entry) => entry.day));
   const summary = visible.some((entry) => entry.source === 'summary');
@@ -138,6 +154,7 @@ export function DiaryScreen({ repulse, onRemoveRepulse, day, today, entries, wee
       }
     }} />;
   return <Screen title="Diary" subtitle={(day === today ? 'Today · ' : '') + shortDay(day)}
+    sticky={<WeekStrip day={day} today={today} onSelect={onSelectDay} logged={logged} />}
     right={<Row style={styles.tools}>
       {day !== today ? <Button compact onPress={() => onSelectDay(today)}>Today</Button> : null}
       <IconButton icon="chevron-back" label="Previous week" onPress={() => onSelectDay(shiftDay(day, -7))} />
@@ -145,7 +162,9 @@ export function DiaryScreen({ repulse, onRemoveRepulse, day, today, entries, wee
       <IconButton icon="calendar-outline" label="Choose a date" onPress={() => setPicking(true)} filled />
     </Row>}
 >
-    <WeekStrip day={day} today={today} onSelect={onSelectDay} logged={logged} />
+    <Row>
+      <Button style={ui.grow} icon="search-outline" onPress={() => setSearching(true)}>Find past meals</Button>
+    </Row>
     {visible.length ? <>
       <NutritionSummary totals={dayTotals(visible)} goals={goals} />
       {extras?.window}
@@ -154,14 +173,54 @@ export function DiaryScreen({ repulse, onRemoveRepulse, day, today, entries, wee
       {!summary && day !== today ? <Button icon="copy-outline" onPress={onCopy}>Copy these foods to today</Button> : null}
     </> : <Card><Empty icon="calendar-clear-outline" title={`Nothing logged for ${shortDay(day)}`}
       body="Backdated entries are saved to the date shown above." action="Log food" onAction={() => onLog()} /></Card>}
+    {supplements}
     <RepulseWorkouts workouts={repulse} day={day} totals={dayTotals(visible)} onRemove={onRemoveRepulse} />
     {extras?.note}
     {extras?.fill}
+    {searching ? <PastMeals history={history} today={today} onClose={() => setSearching(false)} onOpen={(group) => {
+      setSearching(false);
+      onSelectDay(group.day);
+    }} onRepeat={(group) => {
+      setSearching(false);
+      onRepeat(group);
+    }} /> : null}
     {picking && Platform.OS !== 'ios' ? picker(day, onSelectDay) : null}
     {Platform.OS === 'ios' ? <Sheet visible={picking} onClose={() => setPicking(false)} title="Choose a date">
       {picker(day, onSelectDay)}
     </Sheet> : null}
   </Screen>;
+}
+
+function PastMeals({ history, today, onClose, onOpen, onRepeat }) {
+  const [query, setQuery] = useState('');
+  const meals = useMemo(() => {
+    const days = new Map();
+    for (const entry of history) {
+      if (entry.day >= today || entry.source === 'summary') continue;
+      if (!days.has(entry.day)) days.set(entry.day, []);
+      days.get(entry.day).push(entry);
+    }
+    return [...days].sort(([a], [b]) => b.localeCompare(a)).flatMap(([day, items]) =>
+      groupByMeal(items).map((group) => ({ ...group, day })));
+  }, [history, today]);
+  const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+  const matches = meals.filter((group) => {
+    const text = [group.meal, group.day, ...group.entries.map((entry) => entry.name + ' ' + (entry.brand ?? ''))].join(' ').toLocaleLowerCase();
+    return terms.every((term) => text.includes(term));
+  });
+  const [limit, setLimit] = useState(20);
+  return <Sheet visible title="Past meals" onClose={onClose}>
+    <Field label="Search meals or foods" value={query} onChangeText={(text) => { setQuery(text); setLimit(20); }} />
+    {matches.slice(0, limit).map((group) => <Card key={group.day + group.meal}>
+      <Press onPress={() => onOpen(group)} label={`${group.meal}, ${longDay(group.day)}, open diary`}>
+        <T weight="semibold">{group.meal} · {shortDay(group.day)}</T>
+        <T variant="caption" numberOfLines={2}>{group.entries.map((entry) => entry.name).join(', ')}</T>
+      </Press>
+      <Button compact icon="repeat-outline" onPress={() => onRepeat(group)}>Repeat today</Button>
+    </Card>)}
+    {!matches.length ? <T variant="caption">{query ? 'No meals match that search.' : 'Your past meals will appear here.'}</T> : null}
+    {matches.length > limit ? <Button onPress={() => setLimit(limit + 20)}>Show more</Button> : null}
+  </Sheet>;
 }
 
 function TrainingCard({ routine, sessions, walks = [], week, onEditRoutine, onLogWalk, onExercise }) {
@@ -181,14 +240,15 @@ function TrainingCard({ routine, sessions, walks = [], week, onEditRoutine, onLo
       <T variant="title">{week.done}</T>
       <T variant="caption">of {week.planned} workouts this week · {finished.length} total</T>
     </Row>
-    {finished.length ? routine.exercises.map((exercise) => {
+    {routine.exercises.map((exercise) => {
       const last = lastPerformance(finished, exercise.id);
       return <Press key={exercise.id} onPress={() => onExercise?.(exercise)} label={`${exercise.name} history`} style={[ui.row, styles.averageRow]}>
+        <ExerciseIcon name={exercise.name} />
         <T style={ui.grow}>{exercise.name}</T>
         <T variant="caption" numberOfLines={1} style={styles.lastSets}>{last ? setsText(last.sets) : 'Not done yet'}</T>
         <Ionicons name="chevron-forward" size={16} color={colors.secondary} />
       </Press>;
-    }) : <T variant="caption">Finish a workout to see each exercise's latest sets here.</T>}
+    })}
     <Row style={styles.walkHeader}>
       <Ionicons name="walk-outline" size={20} color={colors.accent} />
       <T weight="semibold" style={ui.grow}>Walks{weekWalks.length ? ` · ${weekWalks.length} this week` : ''}</T>
@@ -201,48 +261,86 @@ function TrainingCard({ routine, sessions, walks = [], week, onEditRoutine, onLo
   </Card>;
 }
 
-export function ProgressScreen({ summary, goals, range, today, onPreset, onCustom, training, body }) {
+const progressSections = [
+  { value: 'overview', label: 'Overview' }, { value: 'body', label: 'Body' },
+  { value: 'nutrition', label: 'Nutrition' }, { value: 'training', label: 'Training' },
+];
+
+export function ProgressScreen({ summary, goals, range, today, onPreset, onCustom, training, weight, body, weekly, medication, supplements, onCoach }) {
+  const [section, setSection] = useState('overview');
+  const [nutrient, setNutrient] = useState('kcal');
+  const average = summary.averages[nutrient];
   const subtitle = range.key === 'custom' || range.key === 'all' ? `${shortDay(range.from)} – ${shortDay(range.to)} · ${range.days} days` : `Last ${range.days} days`;
-  return <Screen title="Progress" subtitle={subtitle}>
-    <RangePicker range={range} today={today} onPreset={onPreset} onCustom={onCustom} />
-    {body}
-    <Card>
-      <T variant="caption" weight="semibold">Average calories per day</T>
-      {summary.averages.kcal.value == null
-        ? <T variant="title" color={colors.secondary}>{summary.logged ? 'No complete days yet' : 'Nothing logged yet'}</T>
+  const nutritionOptions = ['kcal', 'protein', 'fiber', 'carbs', 'fat'];
+  const averageLabel = (key) => {
+    const value = summary.averages[key].value;
+    return value == null ? '—' : `${number(value)} ${units[key]}`;
+  };
+
+  return <Screen title="Progress" subtitle={section === 'training' ? 'Workout history' : subtitle}
+    right={onCoach ? <Button compact icon="sparkles-outline" onPress={onCoach}>Coach</Button> : null}>
+    <Segmented compact label="Progress section" value={section} onChange={setSection} options={progressSections} />
+    {section !== 'training' ? <RangePicker range={range} today={today} onPreset={onPreset} onCustom={onCustom} /> : null}
+    {section === 'overview' ? <>
+      {weight}
+      <View style={styles.statGrid}>
+        {['kcal', 'protein', 'fiber'].map((key) => <Press key={key} label={`${labels[key]}, ${averageLabel(key)}, view chart`}
+          style={styles.statTile} onPress={() => { setNutrient(key); setSection('nutrition'); }}>
+          <NutrientIcon name={key} />
+          <T variant="caption">{labels[key]} / day</T>
+          <T variant="number">{averageLabel(key)}</T>
+        </Press>)}
+        {training ? <Press label={`${training.week.done} of ${training.week.planned} workouts this week, view training`}
+          style={styles.statTile} onPress={() => setSection('training')}>
+          <Ionicons name="barbell-outline" size={18} color={colors.accent} />
+          <T variant="caption">Workouts this week</T>
+          <T variant="number">{training.week.done} of {training.week.planned}</T>
+        </Press> : null}
+      </View>
+      <WeeklyReview>{weekly}</WeeklyReview>
+    </> : null}
+    {section === 'body' ? <>{body}{medication}</> : null}
+    {section === 'nutrition' ? <><Card>
+      <Segmented compact label="Nutrient" value={nutrient} onChange={setNutrient}
+        options={nutritionOptions.map((key) => ({ value: key, label: labels[key] }))} />
+      <T variant="caption" weight="semibold">Average {labels[nutrient].toLowerCase()} per day</T>
+      {average.value == null ? <T variant="title">{summary.logged ? 'No complete days yet' : 'Nothing logged yet'}</T>
         : <Row style={styles.baseline}>
-          <T variant="hero">{number(summary.averages.kcal.value)}</T>
-          <T variant="caption">kcal</T>
+          <T variant="hero">{number(average.value)}</T>
+          <T variant="caption">{units[nutrient]}{goals[nutrient] ? ` · goal ${number(goals[nutrient])} ${units[nutrient]}` : ''}</T>
         </Row>}
-      <T variant="caption">
-        {summary.logged ? `Logged on ${summary.logged} of ${range.days} days · averaged over ${summary.averages.kcal.days} complete ${summary.averages.kcal.days === 1 ? 'day' : 'days'}`
-          : 'Log a few days to see your averages here.'}
-      </T>
-      {range.days <= 31 ? <CalorieBars perDay={summary.perDay.slice(-14)} goal={goals.kcal} /> : null}
-      {range.days <= 31 ? <Row style={styles.legend}>
+      <T variant="caption">{summary.logged} of {range.days} days logged · {average.days} complete for this nutrient</T>
+      <NutritionBars key={nutrient + range.from + range.to} perDay={summary.perDay} goal={goals[nutrient]} nutrient={nutrient} />
+      <Row style={styles.legend}>
         <View style={[styles.swatch, { backgroundColor: colors.accent }]} /><T variant="caption">Complete</T>
         <View style={[styles.swatch, { backgroundColor: colors.review }]} /><T variant="caption">Partial</T>
-        {goals.kcal ? <><View style={styles.goalSwatch} /><T variant="caption">Goal</T></> : null}
-      </Row> : null}
-    </Card>
-    <Card>
-      {['protein', 'fiber', 'carbs', 'fat'].map((key) => <Row key={key} style={styles.averageRow}>
-        <NutrientIcon name={key} badge size={16} />
-        <T style={ui.grow}>{labels[key]}</T>
-        {summary.averages[key].value == null ? <T variant="caption">No complete days</T>
-          : <T weight="semibold" style={styles.tabular}>{number(summary.averages[key].value) + ' ' + units[key]}</T>}
-        {goals[key] ? <T variant="caption">{' / ' + number(goals[key])}</T> : null}
-      </Row>)}
-    </Card>
-    {training ? <TrainingCard {...training} /> : null}
-    {training ? <RepulseWorkouts workouts={training.repulse} onRemove={training.onRemoveRepulse} /> : null}
+        {goals[nutrient] ? <><View style={styles.goalSwatch} /><T variant="caption">Goal</T></> : null}
+      </Row>
+    </Card>{supplements}</> : null}
+    {section === 'training' && training ? <>
+      <TrainingCard {...training} />
+      <RepulseWorkouts workouts={training.repulse} onRemove={training.onRemoveRepulse} />
+    </> : null}
   </Screen>;
 }
 
+function WeeklyReview({ children }) {
+  const [visible, setVisible] = useState(false);
+  return <>
+    <Button icon="calendar-outline" onPress={() => setVisible(true)}>Weekly review</Button>
+    <Sheet visible={visible} title="Weekly review" onClose={() => setVisible(false)}>{children}</Sheet>
+  </>;
+}
+
 const styles = StyleSheet.create({
-  tabular: { fontVariant: ['tabular-nums'] },
+  statGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: space.sm },
+  statTile: { width: '48%', backgroundColor: colors.surface, borderRadius: radius.card, padding: space.md, gap: space.xs },
   screen: { paddingHorizontal: gutter, paddingTop: space.md, paddingBottom: 96, gap: space.md, width: '100%', maxWidth: 640,
     alignSelf: 'center' },
+  sticky: { backgroundColor: colors.background, paddingBottom: space.sm },
+  todayActions: { alignItems: 'stretch' },
+  brandRow: { marginBottom: -space.sm },
+  brandWordmark: { width: 175, height: 46 },
   header: { minHeight: 56 },
   footer: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: gutter, paddingBottom: space.sm + 4,
     paddingTop: space.sm, backgroundColor: 'rgba(17, 27, 22, 0.94)' },
