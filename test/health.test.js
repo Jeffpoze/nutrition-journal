@@ -78,3 +78,15 @@ test('a small-hours weigh-in counts only when the day has no reading from 4 AM o
   const evening = weight('evening', at(21, 0), 181);
   assert.equal(h.weightSeries([evening, morning, late])[0].value, 180.2, 'the first one from 4 AM on, not the latest');
 });
+
+test('only reviewed Arboleaf reports link to the matching same-minute weight', () => {
+  const health = h.toRecord(type('weight'), sample('a', '2026-10-01T10:52:32Z', 183.1, 'arboleaf'));
+  const report = { id: 'scan', day: health.day, takenAt: '2026-10-01T10:52:00.000Z', weight: 183.1,
+    reviewedReport: true, bodyFat: 21.2 };
+  const records = h.weightHistoryRecords([health], [report, { ...report, id: 'unchecked', reviewedReport: false }]);
+  const readings = h.weighIns(records);
+  assert.equal(readings.length, 1);
+  assert.equal(readings[0].report.id, 'scan');
+  assert.equal(readings[0].bodyFat, 21.2);
+  assert.equal(h.weightHistoryRecords([], [report])[0].source, 'Arboleaf report');
+});

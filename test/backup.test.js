@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { buildBackup, readBackup, restorePlan, restoreExtras } = require('../src/backup');
+const { supplementEntry } = require('../src/supplements');
 
 const entry = (id, extra = {}) => ({ id, day: '2026-11-19', meal: 'Lunch', name: 'Soup ' + id, amount: '1 bowl',
   time: '', source: 'manual', kcal: 200, protein: 10, carbs: null, fat: 5, fiber: 2, ...extra });
@@ -21,6 +22,17 @@ test('restoring the same backup twice adds nothing', () => {
   const plan = restorePlan(readBackup(buildBackup(entries, meta)), entries);
   assert.equal(plan.add.length, 0);
   assert.equal(plan.unchanged, 2);
+});
+
+test('a supplement and a Cronometer daily total can be restored on the same day', () => {
+  const total = entry('summary', { source: 'summary' });
+  const supplement = supplementEntry({ name: 'Vitamin D3', strength: '1000', unit: 'IU', servings: '1', barcode: '012345678905' },
+    { id: 'd3', day: total.day });
+  const read = readBackup(buildBackup([supplement, total], meta));
+  const plan = restorePlan(read, []);
+  assert.deepEqual(plan.conflicts, []);
+  assert.deepEqual(plan.add[0], { ...supplement, hidden: false });
+  assert.equal(plan.add[1].id, total.id);
 });
 
 test('restore keeps local versions, applies removals and never deletes local entries', () => {

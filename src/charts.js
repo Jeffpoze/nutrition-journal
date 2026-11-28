@@ -1,12 +1,12 @@
 // Shared visuals: nutrient icons, animated rings, an interactive weight chart and tappable calorie bars.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, PanResponder, Pressable, StyleSheet, View } from 'react-native';
-import Svg, { Circle, Line, Polyline } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, LinearGradient, Polygon, Polyline, Stop, Text as SvgText } from 'react-native-svg';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { colors, radius, space } from './theme';
-import { motionReduced, Row, T, styles as ui } from './ui';
-import { number, shortDay, weekday } from './format';
+import { IconButton, motionReduced, Row, T, styles as ui } from './ui';
+import { number, shortDay, units, weekday } from './format';
 
 // One color and icon per nutrient, used everywhere the nutrient appears.
 export const nutrientStyle = {
@@ -69,85 +69,87 @@ export function Bar({ value, goal, color, label }) {
 
 const length = (points) => points.slice(1).reduce((sum, [x, y], index) => sum + Math.hypot(x - points[index][0], y - points[index][1]), 0);
 
-// Weight over time: dots for daily weigh-ins, a line for the trend. Drag to read any day.
-export function WeightChart({ points, goal, height = 168, unit = 'lb', reading = 'weigh-in', what = 'Weight' }) {
+// A single trend line. Tap or drag to read a daily value.
+export function WeightChart({ points, goal, height = 168, unit = 'lb', reading = 'weigh-in', what = 'Weight', onSelect, raw = false }) {
   const [width, setWidth] = useState(0);
   const [active, setActive] = useState(null);
-  const draw = useAnimated(1, 1000);
+  const lastSelection = useRef(null);
+  const draw = useAnimated(1, 800);
   const layout = useMemo(() => {
-    if (points.length < 2 || !width) return null;
-    const values = points.flatMap((point) => [point.value, point.trend]);
-    // The scale follows the data so changes stay visible; a far-away goal is noted instead of squashing the chart.
-    let min = Math.min(...values);
-    let max = Math.max(...values);
-    const pad = Math.max(0.8, (max - min) * 0.15);
-    min = Math.floor(min - pad);
-    max = Math.ceil(max + pad);
-    const goalInside = goal != null && goal >= min && goal <= max;
-    const first = new Date(points[0].day + 'T12:00:00Z').getTime();
-    const span = Math.max(1, new Date(points[points.length - 1].day + 'T12:00:00Z').getTime() - first);
-    const x = (day) => 12 + ((new Date(day + 'T12:00:00Z').getTime() - first) / span) * (width - 24);
-    const y = (value) => 10 + (1 - (value - min) / (max - min)) * (height - 20);
+    if (points.length < 2 || width < 90) return null;
+    const values = points.map((point) => point.trend);
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const pad = Math.max(0.8, (high - low) * 0.15);
+    const min = Math.floor(low - pad);
+    const max = Math.ceil(high + pad);
+    const start = Date.parse(points[0].day);
+    const span = Math.max(1, Date.parse(points.at(-1).day) - start);
+    const edge = width - 42;
+    const x = (day) => 6 + ((Date.parse(day) - start) / span) * (edge - 6);
+    const y = (value) => 12 + (1 - (value - min) / (max - min)) * (height - 24);
     const trend = points.map((point) => [x(point.day), y(point.trend)]);
-    return { min, max, goalInside, x, y, trend, total: length(trend) };
-  }, [points, goal, width]);
-
-  const responder = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    // Let the page take over for vertical scrolls.
-    onPanResponderTerminationRequest: () => true,
-    onPanResponderGrant: (event) => pick(event.nativeEvent.locationX),
-    onPanResponderMove: (event) => pick(event.nativeEvent.locationX),
-    onPanResponderRelease: () => setTimeout(() => setActive(null), 1800),
-  }), [layout]);
-
-  function pick(touchX) {
+    return { min, max, edge, x, y, trend, total: length(trend) };
+  }, [points, width, height]);
+  const pick = (index) => {
+    const point = points[index];
+    const key = point?.start ?? point?.day;
+    if (!point || lastSelection.current === key) return;
+    lastSelection.current = key;
+    setActive(point);
+    onSelect?.(point);
+    Haptics.selectionAsync().catch(() => {});
+  };
+  const pickAt = (x) => {
     if (!layout) return;
-    let best = 0;
-    points.forEach((point, index) => {
-      if (Math.abs(layout.x(point.day) - touchX) < Math.abs(layout.x(points[best].day) - touchX)) best = index;
-    });
-    setActive((previous) => {
-      if (previous !== best) Haptics.selectionAsync().catch(() => {});
-      return best;
-    });
-  }
-
-  if (points.length < 2) return <T variant="caption">The chart appears after two days of readings.</T>;
-  const selected = active != null ? points[active] : null;
+    const index = points.reduce((best, point, candidate) =>
+      Math.abs(layout.x(point.day) - x) < Math.abs(layout.x(points[best].day) - x) ? candidate : best, 0);
+    pick(index);
+  };
+  const responder = PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) > 5 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+    onPanResponderGrant: (event) => pickAt(event.nativeEvent.locationX),
+    onPanResponderMove: (event) => pickAt(event.nativeEvent.locationX),
+    onPanResponderTerminationRequest: () => true,
+  });
+  if (points.length < 2) return <T variant="caption">{points.length ? 'A chart appears after two days of readings.' : 'No readings in this date range.'}</T>;
+  const selected = points.find((point) => point.start === active?.start) ?? points.at(-1);
+  const coordinates = layout?.trend.map((point) => point.join(',')).join(' ');
+  const goalInside = layout && goal != null && goal >= layout.min && goal <= layout.max;
   return <View>
-    <View style={styles.tooltip}>
-      {selected ? <T variant="caption" style={styles.tabular}>
-        <T variant="caption" weight="semibold" color={colors.text}>{shortDay(selected.day)}</T>
-        {`  ${reading} ${selected.value.toFixed(1)} ${unit} · trend ${selected.trend.toFixed(1)} ${unit} · ${selected.source}`}
-      </T> : <T variant="caption">Drag across the chart to read any day.</T>}
-    </View>
-    <View onLayout={(event) => setWidth(event.nativeEvent.layout.width)} {...responder.panHandlers} accessibilityRole="adjustable"
-      accessibilityLabel={`${what} chart, ${points.length} days, latest trend ${points[points.length - 1].trend.toFixed(1)} ${unit}`}
+    <Row style={styles.chartReadout}>
+      <T variant="number">{selected.trend.toFixed(1)} {unit}</T>
+      <T variant="caption" style={ui.grow}>{shortDay(selected.day)} · {raw ? selected.source : `${selected.value.toFixed(1)} ${unit} ${reading}`}</T>
+    </Row>
+    <Pressable onLayout={(event) => setWidth(event.nativeEvent.layout.width)} {...responder.panHandlers}
+      onPress={(event) => pickAt(event.nativeEvent.locationX)} accessible accessibilityRole="adjustable"
+      accessibilityLabel={`${what} chart`} accessibilityHint="Swipe up or down to move between readings"
+      accessibilityValue={{ text: `${shortDay(selected.day)}, ${selected.trend.toFixed(1)} ${unit}` }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={(event) => setActive((index) => Math.max(0, Math.min(points.length - 1,
-        (index ?? points.length - 1) + (event.nativeEvent.actionName === 'increment' ? 1 : -1))))}>
-      {layout ? <Svg width={width} height={height}>
-        {[0.25, 0.5, 0.75].map((share) => <Line key={share} x1={0} x2={width} y1={10 + share * (height - 20)} y2={10 + share * (height - 20)}
-          stroke={colors.border} strokeOpacity={0.5} strokeWidth={StyleSheet.hairlineWidth} />)}
-        {layout.goalInside ? <Line x1={0} x2={width} y1={layout.y(goal)} y2={layout.y(goal)} stroke={colors.accent} strokeOpacity={0.6} strokeDasharray="5 5" /> : null}
-        {points.map((point) => <Circle key={point.day} cx={layout.x(point.day)} cy={layout.y(point.value)} r={3.5} fill={colors.secondary} fillOpacity={0.55} />)}
-        <AnimatedPolyline points={layout.trend.map((point) => point.join(',')).join(' ')} fill="none" stroke={colors.accent} strokeWidth={3}
-          strokeLinejoin="round" strokeLinecap="round" strokeDasharray={`${layout.total} ${layout.total}`}
+      onAccessibilityAction={(event) => pick(Math.max(0, Math.min(points.length - 1,
+        points.indexOf(selected) + (event.nativeEvent.actionName === 'increment' ? 1 : -1))))}>
+      {layout ? <Svg width={width} height={height} pointerEvents="none" accessible={false}>
+        <Defs><LinearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor={colors.accent} stopOpacity="0.2" />
+          <Stop offset="1" stopColor={colors.accent} stopOpacity="0.02" />
+        </LinearGradient></Defs>
+        {[layout.max, (layout.min + layout.max) / 2, layout.min].map((tick) => <React.Fragment key={tick}>
+          <Line x1={0} x2={layout.edge} y1={layout.y(tick)} y2={layout.y(tick)} stroke={colors.border} strokeWidth={1} />
+          <SvgText x={width - 2} y={layout.y(tick) + 3} textAnchor="end" fontSize={11} fill={colors.secondary}>{tick}</SvgText>
+        </React.Fragment>)}
+        {goalInside ? <Line x1={0} x2={layout.edge} y1={layout.y(goal)} y2={layout.y(goal)} stroke={colors.accent} strokeOpacity={0.65} strokeDasharray="4 4" /> : null}
+        <Polygon points={`${layout.trend[0][0]},${height - 12} ${coordinates} ${layout.trend.at(-1)[0]},${height - 12}`} fill="url(#trendFill)" />
+        <AnimatedPolyline points={coordinates} fill="none" stroke={colors.accent} strokeWidth={2.5}
+          strokeLinejoin="round" strokeLinecap="round" strokeDasharray={layout.total ? `${layout.total} ${layout.total}` : undefined}
           strokeDashoffset={draw.interpolate({ inputRange: [0, 1], outputRange: [layout.total, 0] })} />
-        {selected ? <>
-          <Line x1={layout.x(selected.day)} x2={layout.x(selected.day)} y1={0} y2={height} stroke={colors.text} strokeOpacity={0.35} />
-          <Circle cx={layout.x(selected.day)} cy={layout.y(selected.trend)} r={6} fill={colors.accent} stroke={colors.background} strokeWidth={2} />
-          <Circle cx={layout.x(selected.day)} cy={layout.y(selected.value)} r={5} fill={colors.text} />
-        </> : null}
+        <Line x1={layout.x(selected.day)} x2={layout.x(selected.day)} y1={8} y2={height - 10} stroke={colors.text} strokeOpacity={0.4} />
+        <Circle cx={layout.x(selected.day)} cy={layout.y(selected.trend)} r={5} fill={colors.accent} stroke={colors.background} strokeWidth={2} />
       </Svg> : <View style={{ height }} />}
-    </View>
-    {layout ? <Row style={styles.axis}>
-      <T variant="caption">{shortDay(points[0].day)}</T>
-      <T variant="caption" style={[ui.grow, ui.center]}>{layout.min}–{layout.max} {unit}{goal != null && !layout.goalInside ? ` · goal ${goal} ${unit} ${goal < layout.min ? 'below' : 'above'}` : ''}</T>
-      <T variant="caption">{shortDay(points[points.length - 1].day)}</T>
-    </Row> : null}
+    </Pressable>
+    <Row style={styles.axis}>
+      <T variant="caption" style={ui.grow}>{shortDay(points[0].day)}</T>
+      <T variant="caption">{shortDay(points.at(-1).day)}</T>
+    </Row>
   </View>;
 }
 
@@ -157,32 +159,42 @@ function AnimatedBar({ ratio, color, selected }) {
     height: grow.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} />;
 }
 
-// Calories per day; tap a bar to see that day's totals.
-export function CalorieBars({ perDay, goal }) {
+// One week at a time keeps individual bars readable across long ranges.
+export function NutritionBars({ perDay, goal, nutrient = 'kcal' }) {
+  const [page, setPage] = useState(0);
   const [active, setActive] = useState(null);
-  const max = Math.max(goal ?? 0, ...perDay.map((item) => item.totals.kcal.value ?? 0), 1);
-  const selected = active != null ? perDay[active] : null;
+  const end = perDay.length - page * 7;
+  const days = perDay.slice(Math.max(0, end - 7), end);
+  const selected = days.find((item) => item.day === active) ?? days.at(-1);
+  const max = perDay.reduce((highest, item) => Math.max(highest, item.totals[nutrient].value ?? 0), Math.max(goal ?? 0, 1));
+  const summary = (item) => {
+    const total = item?.totals[nutrient];
+    if (!item?.count) return 'Nothing logged';
+    if (total.value == null) return 'No value logged';
+    return `${number(total.value)} ${units[nutrient]}${total.missing ? ' · Partial' : ''}`;
+  };
+  if (!days.length) return null;
   return <View style={styles.bars}>
-    <View style={styles.tooltip}>
-      {selected ? <T variant="caption" style={styles.tabular}>
-        <T variant="caption" weight="semibold" color={colors.text}>{shortDay(selected.day)}</T>
-        {selected.count ? `  ${number(selected.totals.kcal.value)} kcal · ${number(selected.totals.protein.value)} g protein · ${number(selected.totals.fiber.value)} g fiber${selected.totals.kcal.missing ? ' · partial' : ''}`
-          : '  nothing logged'}
-      </T> : <T variant="caption">Tap a day for its totals.</T>}
-    </View>
+    <Row>
+      <IconButton icon="chevron-back" label="Earlier days" onPress={() => setPage(page + 1)} disabled={end <= 7} />
+      <T variant="caption" style={[ui.grow, ui.center]}>{shortDay(days[0].day)} – {shortDay(days.at(-1).day)}</T>
+      <IconButton icon="chevron-forward" label="Later days" onPress={() => setPage(page - 1)} disabled={!page} />
+    </Row>
+    <T variant="caption" accessibilityLiveRegion="polite">{shortDay(selected.day)} · {summary(selected)}</T>
     <View style={styles.barRow}>
-      {perDay.map((item, index) => {
-        const partial = item.totals.kcal.missing > 0;
-        return <Pressable key={item.day} style={styles.barColumn} onPress={() => setActive(active === index ? null : index)}
-          accessibilityRole="button" accessibilityLabel={`${shortDay(item.day)}, ${item.count ? number(item.totals.kcal.value) + ' calories' : 'nothing logged'}`}>
-          <View style={styles.barTrack}>
-            {goal ? <View style={[styles.goalLine, { bottom: `${(goal / max) * 100}%` }]} /> : null}
-            <AnimatedBar ratio={(item.totals.kcal.value ?? 0) / max} color={partial ? colors.review : colors.accent}
-              selected={active == null ? undefined : active === index} />
-          </View>
-          <T variant="caption" color={active === index ? colors.text : item.count ? colors.secondary : colors.border}>{weekday(item.day)}</T>
-        </Pressable>;
-      })}
+      {days.map((item) => <Pressable key={item.day} style={styles.barColumn} onPress={() => {
+        setActive(item.day);
+        Haptics.selectionAsync().catch(() => {});
+      }} accessibilityRole="button" accessibilityState={{ selected: selected.day === item.day }}
+        accessibilityLabel={`${shortDay(item.day)}, ${summary(item)}`}>
+        <View style={styles.barTrack} pointerEvents="none">
+          {goal ? <View style={[styles.goalLine, { bottom: `${(goal / max) * 100}%` }]} /> : null}
+          <AnimatedBar ratio={(item.totals[nutrient].value ?? 0) / max}
+            color={item.totals[nutrient].missing ? colors.review : colors.accent}
+            selected={selected.day === item.day} />
+        </View>
+        <T variant="caption" color={selected.day === item.day ? colors.text : colors.secondary}>{weekday(item.day)}</T>
+      </Pressable>)}
     </View>
   </View>;
 }
@@ -193,7 +205,7 @@ const styles = StyleSheet.create({
   badge: { alignItems: 'center', justifyContent: 'center' },
   track: { height: 8, borderRadius: radius.pill, backgroundColor: colors.elevated, overflow: 'hidden' },
   fill: { height: 8, borderRadius: radius.pill },
-  tooltip: { minHeight: 20, justifyContent: 'center', marginBottom: space.xs },
+  chartReadout: { minHeight: 36, flexWrap: 'wrap' },
   axis: { marginTop: 4 },
   bars: { gap: space.xs },
   barRow: { flexDirection: 'row', height: 140, gap: space.xs, alignItems: 'flex-end' },

@@ -1,0 +1,12 @@
+diff --git a/node_modules/react-native-ble-plx/ios/BlePlx.m b/node_modules/react-native-ble-plx/ios/BlePlx.m
+--- a/node_modules/react-native-ble-plx/ios/BlePlx.m
++++ b/node_modules/react-native-ble-plx/ios/BlePlx.m
+@@ -11,7 +11,7 @@
+ 
+ 
+ @interface BlePlx () <BleClientManagerDelegate>
+-@property(nonatomic) BleClientManager* manager;
++@property(nonatomic, strong) id<BleAdapter> manager;
+ @end
+ 
+ @implementation BlePlx

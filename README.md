@@ -14,15 +14,21 @@ A personal food and health journal for iPhone and Android, built with Expo and R
 - **Reminders:** local notifications for workout days and the weekly dose, chosen per phone.
 - **Cronometer:** a one-time move from Servings or Daily Nutrition CSV, with a review of overlaps. Importing again never duplicates entries.
 
+## Import Arboleaf body scans
+
+In **Progress → Body → Import**, select a PDF from Files or up to six screenshots of one In-depth Report. Review the extracted values and scan date before saving. Recognition runs on the phone. The saved measurements sync with the rest of the journal when phones are paired.
+
+Android builds accept these files via **Share → NutriJournal**. On iPhone, save the report to Files and open it from **Progress → Body → Import**.
+
 ## Apple Health and sync
 
 The iPhone reads Apple Health (read-only): weight, body fat and lean mass from your scale, water, sleep, steps, heart data and Health app medications. Apple Health has no types for skeletal muscle, body water or visceral fat; those come from body scans.
 
-Sync runs through a Cloudflare Worker and D1 (`sync-worker/`) that only ever stores encrypted items. Pair the phones once with a QR code (Settings › Sync between phones); the key stays in the iOS Keychain / Android Keystore. It syncs on open, after changes, every minute while open, and in the background when the system allows. The newest change wins, deletions included.
+Sync runs through a Cloudflare Worker and D1 (`sync-worker/`) that only ever stores encrypted items. Pair the phones once with a QR code (Settings → Connections → Sync between phones); the key stays in the iOS Keychain / Android Keystore. It syncs on open, after changes, every minute while open, and in the background when the system allows. The newest change wins, deletions included.
 
 ## Back up and restore
 
-Settings › **Save backup** writes everything (entries and removal markers, favorites, goals, workouts, doses, meals, water, notes, body scans and Apple Health samples) to a JSON file. **Restore backup** merges a file into this phone: it adds what's missing and never deletes anything only on this phone. Treat backups as private.
+Settings → Data & Backup → **Save backup** writes everything (entries and removal markers, favorites, goals, workouts, doses, meals, water, notes, body scans and Apple Health samples) to a JSON file. **Restore backup** merges a file into this phone: it adds what's missing and never deletes anything only on this phone. Treat backups as private.
 
 ## Upgrades and the database
 

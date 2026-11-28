@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, space } from './theme';
 import { Button, Card, Field, Press, Row, T, styles as ui } from './ui';
+import { FoodIcon } from './ItemIcons';
 import { NutrientIcon } from './charts';
 import { number } from './format';
 
@@ -21,13 +22,14 @@ function NextRow({ icon, iconNode, title, detail, action }) {
 // The few things worth doing next today, in order. Hidden when there's nothing to do.
 export function NextUp({ protein, picks, dose, workout, onPick, onTaken, onWorkout }) {
   const rows = [];
-  if (protein && protein.left > 0) {
+  if (protein && protein.left > 0 && !(dose?.needsLog && workout && !['done', 'rest'].includes(workout.state))) {
     rows.push(<View key="protein" style={styles.block}>
       <NextRow iconNode={<NutrientIcon name="protein" size={20} />} title={`${number(protein.left)} g protein to go`}
-        detail={picks.length ? 'Your highest-protein foods per calorie:' : `${number(protein.eaten)} of ${number(protein.goal)} g so far`} />
+        detail={picks.length ? 'From your recent foods' : `${number(protein.eaten)} of ${number(protein.goal)} g so far`} />
       {picks.length ? <View style={styles.picks}>
-        {picks.map((food) => <Press key={food.key} onPress={() => onPick(food)} label={`Log ${food.name}`} style={styles.pick}>
-          <T numberOfLines={1} style={ui.grow}>{food.name}</T>
+        {picks.slice(0, 1).map((food) => <Press key={food.key} onPress={() => onPick(food)} label={`Log ${food.name}`} style={styles.pick}>
+          <FoodIcon name={food.name} brand={food.brand} />
+          <T numberOfLines={2} style={ui.grow}>{food.name}</T>
           <T variant="caption" style={styles.tabular}>{`${number(food.protein)} g · ${number(food.kcal)} kcal`}</T>
           <Ionicons name="add-circle" size={22} color={colors.accent} />
         </Press>)}

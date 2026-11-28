@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const f = require('../src/foods');
+const { supplementEntry } = require('../src/supplements');
 
 const entry = (id, extra = {}) => ({ id, day: '2026-11-19', meal: 'Lunch', name: 'Soup', amount: '300 g', time: '',
   source: 'manual', kcal: 200, protein: 10, carbs: 20, fat: 5, fiber: null, ...extra });
@@ -49,6 +50,26 @@ test('portions scale when they start with a number', () => {
   assert.equal(f.scaleAmount('large', 2), '2 × large');
   assert.equal(f.scaleAmount('', 1.5), '1.5 × serving');
   assert.equal(f.scaleAmount('anything', 1), 'anything');
+});
+
+test('changing a logged weight scales every known nutrient and keeps the original food', () => {
+  const broccoli = entry('a', { name: 'Broccoli', amount: '100 g', kcal: 34, protein: 2.8 });
+  const options = { id: 'new', day: '2026-11-20', meal: 'Lunch', weightGrams: 150 };
+  const logged = f.reuseFood(broccoli, options);
+  assert.deepEqual([logged.amount, logged.kcal, logged.protein, logged.fiber], ['150 g', 51, 4.2, null]);
+  assert.equal(broccoli.amount, '100 g');
+  assert.equal(f.reuseFood({ ...broccoli, amount: '3.9 oz' }, options).kcal, 46.1);
+  assert.throws(() => f.reuseFood({ ...broccoli, amount: '3.9 fl oz' }, options), /known gram portion/);
+});
+
+test('supplement logs do not add foods, eating times or missing nutrients', () => {
+  const supplement = supplementEntry({ name: 'Vitamin D3', strength: '1000', unit: 'IU', servings: '1' },
+    { id: 'd', day: '2026-11-19', time: '07:00' });
+  assert.deepEqual(f.dayTotals([entry('a'), supplement]).kcal, { value: 200, missing: 0, count: 1 });
+  assert.equal(f.rangeSummary([supplement], [supplement.day]).logged, 0);
+  assert.equal(f.groupByMeal([supplement]).length, 0);
+  assert.equal(f.eatingWindow([supplement]), null);
+  assert.equal(f.recentFoods([supplement]).length, 0);
 });
 
 test('copying a day makes new entries and leaves daily totals behind', () => {

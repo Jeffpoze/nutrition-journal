@@ -8,27 +8,32 @@ import { Bar, NutrientIcon, nutrientStyle, Ring } from './charts';
 import { labels, number } from './format';
 
 // "620 left", "Goal reached" or "120 over", in plain words.
-function remainingText(value, goal, unit) {
+function remainingText(value, goal, unit, format = number) {
   if (!goal) return 'No goal set';
   const left = goal - (value ?? 0);
-  if (Math.abs(left) < 0.5) return 'Goal reached';
-  const amount = (count) => [number(count), unit].filter(Boolean).join(' ');
+  if (Math.abs(left) < (format === number ? 0.5 : 0.005)) return 'Goal reached';
+  const amount = (count) => [format(count), unit].filter(Boolean).join(' ');
   return left > 0 ? `${amount(left)} left` : `${amount(-left)} over`;
 }
 
-function MiniRing({ kind, value, goal, unit, missing, display }) {
+function MiniRing({ kind, value, goal, unit, missing }) {
   const { color, label: name } = nutrientStyle[kind];
   const reached = goal && value != null && value >= goal;
+  const water = kind === 'water';
+  const litres = (n) => String(Math.round(n * 100) / 100);
+  const displayValue = water ? (value ?? 0) / 1000 : value;
+  const displayGoal = water && goal ? goal / 1000 : goal;
+  const format = water ? litres : number;
   return <Row style={styles.mini}>
-    <Ring size={52} stroke={6} value={value} goal={goal} color={color}
-      label={`${name} ${value == null ? 'not recorded' : number(value) + ' ' + unit}${goal ? ' of ' + number(goal) : ''}`}>
-      {reached ? <Ionicons name="checkmark" size={20} color={color} /> : <NutrientIcon name={kind} size={20} />}
+    <Ring size={34} stroke={4} value={value} goal={goal} color={color}
+      label={`${name} ${displayValue == null ? 'not recorded' : format(displayValue) + ' ' + unit}${goal ? ' of ' + format(displayGoal) + ' ' + unit : ''}`}>
+      {reached ? <Ionicons name="checkmark" size={16} color={color} /> : <NutrientIcon name={kind} size={16} />}
     </Ring>
     <View style={ui.grow}>
       <T variant="caption" weight="semibold">{name}{goal && value != null && !reached ? ` · ${Math.round((value / goal) * 100)}%` : ''}</T>
-      <T weight="semibold" style={styles.tabular}>{value == null ? '—' : display ?? number(value)}
-        <T variant="caption">{` ${unit}${goal ? ' / ' + (display ? (goal / 1000).toFixed(1) : number(goal)) : ''}`}</T></T>
-      <T variant="caption" color={missing ? colors.review : colors.secondary}>{missing ? 'Partial' : remainingText(value, goal, display ? 'mL' : unit)}</T>
+      <T weight="semibold" style={styles.tabular}>{displayValue == null ? '—' : format(displayValue)}
+        <T variant="caption">{` ${unit}${goal ? ' / ' + format(displayGoal) + ' ' + unit : ''}`}</T></T>
+      <T variant="caption" color={missing ? colors.review : colors.secondary}>{missing ? 'Partial' : remainingText(displayValue, displayGoal, unit, format)}</T>
     </View>
   </Row>;
 }
@@ -41,7 +46,7 @@ export function TodayDashboard({ totals, goals, water, waterGoal, empty, onSetGo
   const noGoals = !goals.kcal && !goals.protein && !goals.fiber;
   return <View style={styles.card}>
     <Row style={styles.top}>
-      <Ring size={156} stroke={14} value={consumed} goal={goals.kcal} color={over ? colors.review : colors.accent}
+      <Ring size={118} stroke={10} value={consumed} goal={goals.kcal} color={over ? colors.review : colors.accent}
         label={`${number(consumed)} calories${goals.kcal ? ' of ' + number(goals.kcal) : ''}`}>
         <NutrientIcon name="kcal" size={20} />
         <T variant="title" style={styles.tabular}>{number(consumed)}</T>
@@ -54,8 +59,7 @@ export function TodayDashboard({ totals, goals, water, waterGoal, empty, onSetGo
           missing={!empty && totals.protein.missing > 0} />
         <MiniRing kind="fiber" value={empty ? 0 : totals.fiber.value} goal={goals.fiber} unit="g"
           missing={!empty && totals.fiber.missing > 0} />
-        <MiniRing kind="water" value={water ?? null} goal={waterGoal} unit="L"
-          display={water != null ? (water / 1000).toFixed(1) : null} />
+        <MiniRing kind="water" value={water ?? null} goal={waterGoal} unit="L" />
       </View>
     </Row>
     <View style={styles.bars}>
@@ -86,8 +90,8 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   card: { backgroundColor: colors.surface, borderRadius: radius.card, padding: space.md + 4, gap: space.md },
   top: { alignItems: 'center', gap: space.md },
-  minis: { flex: 1, gap: space.sm + 4 },
-  mini: { gap: space.sm + 2 },
+  minis: { flex: 1, gap: space.sm },
+  mini: { gap: space.sm },
   bars: { flexDirection: 'row', gap: space.md },
   bar: { flex: 1, gap: 6 },
   goalLink: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 44, paddingHorizontal: space.sm + 4,

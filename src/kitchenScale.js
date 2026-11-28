@@ -41,8 +41,13 @@ function displayValue(grams, unit) {
 
 // Grams from a logged amount such as "150 g" or "1 bar (40 g)", to turn a weight into servings.
 function gramsIn(amount) {
-  const match = String(amount ?? '').match(/(\d+(?:[.,]\d+)?)\s*g\b/i);
-  return match ? Number(match[1].replace(',', '.')) : null;
+  const text = String(amount ?? '').trim();
+  const grams = text.match(/(\d+(?:[.,]\d+)?)\s*g\b/i);
+  if (grams) return Number(grams[1].replace(',', '.'));
+  const weight = text.match(/^(\d+(?:[.,]\d+)?)\s*(kg|lbs?|oz)$/i);
+  if (!weight) return null;
+  const conversion = { kg: 1000, lb: 453.59237, lbs: 453.59237, oz: 28.349523125 };
+  return Number(weight[1].replace(',', '.')) * conversion[weight[2].toLowerCase()];
 }
 
 module.exports = { NAME, readKitchen, gramsIn, displayValue };

@@ -23,7 +23,15 @@ test('every value on the report is read, and the report time becomes the scan ti
     [92.4, 1850, 18, 47, 27.3, 21.1, 8]);
   assert.deepEqual(values.segmentMuscle, { leftArm: 7.1, rightArm: 7.9, trunk: 58, leftLeg: 22, rightLeg: 22.3 });
   assert.deepEqual(values.segmentFat, { leftArm: 3.5, rightArm: 3.6, trunk: 24, leftLeg: 6.2, rightLeg: 6.3 });
+  assert.equal(values.segmentMuscleInfo.rightLeg.normal, 98, 'whole percentages keep their place in the body map');
+  assert.equal(values.segmentFatInfo.rightLeg.normal, 165.9);
   assert.deepEqual(checks, ['Check the arm, leg and trunk values: they\'re read from around the body drawings.']);
+});
+
+test('report timestamps preserve PM and reject OCR calendar errors', () => {
+  const report = (time) => ['Body Composition Analysis', time, ...lines.filter((line) => !line.includes('03/02/2026'))];
+  assert.equal(parseArboleafReport(report('03/02/2026 7:45 PM')).takenAt, new Date(2026, 2, 2, 19, 45).toISOString());
+  assert.equal(parseArboleafReport(report('02/30/2026 7:45 AM')).takenAt, null);
 });
 
 test('text read column by column gives the same values, and what it can\'t place is left blank, never guessed', () => {
@@ -82,4 +90,30 @@ test('screenshots of the app\'s In-depth Report are read by label, misreads incl
   // A misread that can't be repaired is left blank, not guessed.
   const unknown = parseArboleafReport(shots.map((line) => (line === '• 6.21b' ? '9.9lb' : line)));
   assert.equal(unknown.values.segmentFat.leftLeg, undefined);
+});
+
+test('a lean and bone subtotal does not become total weight or body fat', () => {
+  const { values } = parseArboleafReport([
+    'Body Composition Analysis', 'Values Body Water Protein Bone Mass Body Fat Mass',
+    '52.9 52.9 36.9 151.4 8.2 159.6 47.2',
+    'Muscle Fat Analysis', 'Skeletal Muscle 159.6lb',
+    'Fat Analysis', 'BMI 27.1', 'PBF 22.8', 'Visceral Fat Under 10 Over 10',
+  ]);
+  assert.equal(values.weight, undefined);
+  assert.equal(values.bodyFat, undefined);
+  assert.equal(values.protein, undefined);
+  assert.equal(values.skeletalMuscle, undefined);
+});
+
+test('a better OCR layout recovers labelled values from the Additional Data table', () => {
+  const { parseArboleafLayouts } = require('../src/scanReport');
+  const aligned = [
+    'Body Composition Analysis', 'Additional Data', 'Fat-free Body Weight 155lb 120~160',
+    'Skeletal Muscle 98.2lb 70~100', 'Fat Analysis',
+  ];
+  const result = parseArboleafLayouts(['Body Composition Analysis'], aligned);
+  assert.deepEqual([result.values.leanMass, result.values.skeletalMuscle], [155, 98.2]);
+  const wrong = parseArboleafLayouts(['Body Composition Analysis'], aligned.map((line) =>
+    line.startsWith('Skeletal') ? 'Skeletal Muscle 155lb 70~100' : line));
+  assert.equal(wrong.values.skeletalMuscle, undefined);
 });

@@ -42,3 +42,43 @@ test('numbers accept thousands separators and decimal commas without guessing wr
   assert.throws(() => numberOrNull('1,2,3'));
   assert.throws(() => numberOrNull('-4'));
 });
+
+test('supplements match verified Canadian UPCs with or without scanner padding', async () => {
+  const { normalizeBarcode, lookupSupplementBarcode, readLicence } = require('../src/supplementLookup');
+  assert.equal(normalizeBarcode('0 64642-05254 4'), normalizeBarcode('0064642052544'));
+  assert.equal(normalizeBarcode(''), null);
+  const d3 = await lookupSupplementBarcode('0064642022004');
+  assert.deepEqual([d3.name, d3.strength, d3.unit], ['Jamieson Vitamin D3 tablets', 1000, 'IU']);
+  for (const code of ['064642100047', '0064642100047']) {
+    const gummies = await lookupSupplementBarcode(code);
+    assert.deepEqual([gummies.name, gummies.strength, gummies.unit, gummies.source],
+      ['Jamieson Vitamin D3 gummies', 1000, 'IU', 'Canadian product label']);
+  }
+  const zinc = await lookupSupplementBarcode('064642021915');
+  assert.deepEqual([zinc.strength, zinc.unit], [25, 'mg']);
+  const drops = await lookupSupplementBarcode('620365041960');
+  assert.equal(drops.name, 'Organika Vitamin D3 + K2 Drops');
+  assert.equal(drops.strength, undefined);
+  assert.equal(readLicence([
+    { licence_number: '12345678', product_name: 'Other product', flag_primary_name: 1 },
+    { licence_number: 441589, product_name: 'Alternate name', flag_primary_name: 0 },
+    { licence_number: '00441589', product_name: 'Zinc 25 mg', flag_primary_name: 1 },
+  ], '00441589'), 'Zinc 25 mg');
+});
+
+test('matched supplement ingredients add together once per gummy across products', async () => {
+  const { lookupSupplementBarcode, lookupSupplementNpn } = require('../src/supplementLookup');
+  const { dailySupplementIngredients } = require('../src/supplements');
+  const blend = await lookupSupplementBarcode('0064642099945');
+  assert.equal(blend.name, 'Jamieson Zinc with Vitamins C & D3 gummies');
+  assert.deepEqual(await lookupSupplementNpn('80123340'), blend);
+  const zinc = { kind: 'supplement', barcode: '064642099945', npn: '80123340', strength: 15, unit: 'mg', servings: 2 };
+  const vitaminD = { kind: 'supplement', npn: '80041741', strength: 25, unit: 'mcg', servings: 1 };
+  assert.deepEqual(dailySupplementIngredients([
+    zinc, vitaminD, { ...zinc, hidden: true }, { ...zinc, strength: 30 }, { ...zinc, npn: '80041741' },
+  ]), [
+    { name: 'Zinc', strength: 30, unit: 'mg' },
+    { name: 'Vitamin C', strength: 100, unit: 'mg' },
+    { name: 'Vitamin D3', strength: 1600, unit: 'IU' },
+  ]);
+});
