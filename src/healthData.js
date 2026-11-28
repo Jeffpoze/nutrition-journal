@@ -109,6 +109,28 @@ function withFatMass(records) {
   return [...records, ...fatMass];
 }
 
+// Link only reviewed Arboleaf reports that agree with an Arboleaf Health sample from the same minute.
+function weightHistoryRecords(records, scans) {
+  const byMinute = new Map();
+  for (const record of records) {
+    if (record.type !== 'weight' || !/arboleaf/i.test(record.source + ' ' + (record.bundle ?? ''))) continue;
+    const minute = record.start.slice(0, 16);
+    if (!byMinute.has(minute)) byMinute.set(minute, []);
+    byMinute.get(minute).push(record);
+  }
+  const linked = new Map();
+  const reportOnly = [];
+  for (const scan of scans) {
+    if (!scan.reviewedReport || !Number.isFinite(scan.weight) || !scan.takenAt) continue;
+    const matches = (byMinute.get(scan.takenAt.slice(0, 16)) ?? []).filter((record) => Math.abs(record.value - scan.weight) < 0.2);
+    if (matches.length === 1) { linked.set(matches[0].id, scan); continue; }
+    if (matches.length) continue;
+    reportOnly.push({ id: `scan:${scan.id}`, start: scan.takenAt, day: scan.day, type: 'weight', value: scan.weight,
+      source: 'Arboleaf report', importedAt: scan.importedAt, report: scan });
+  }
+  return [...records.map((record) => linked.has(record.id) ? { ...record, report: linked.get(record.id) } : record), ...reportOnly];
+}
+
 // Every weigh-in, newest first, with the body fat and lean mass recorded at the same time.
 function weighIns(records, { from = '0000', to = '9999' } = {}) {
   // Only body fat and lean mass are searched, with their times worked out once.
@@ -121,8 +143,9 @@ function weighIns(records, { from = '0000', to = '9999' } = {}) {
       const at = new Date(record.start).getTime();
       const fat = near('bodyFat', at);
       const lean = near('leanMass', at);
-      return { ...record, bodyFat: fat?.value ?? null, leanMass: lean?.value ?? null,
-        fatMass: fat ? Math.round(record.value * fat.value) / 100 : null };
+      return { ...record, bodyFat: record.report?.bodyFat ?? fat?.value ?? null,
+        leanMass: record.report?.leanMass ?? lean?.value ?? null,
+        fatMass: record.report?.fatMass ?? (fat ? Math.round(record.value * fat.value) / 100 : null) };
     });
 }
 
@@ -169,4 +192,4 @@ function weightGoal(series, goal) {
   return { current: last.trend, remaining: Math.round((last.trend - goal.weight) * 10) / 10, target: goal.weight, by: goal.date ?? null };
 }
 
-module.exports = { metricSeries, withFatMass, weighIns, scaleSources, healthTypes, toRecord, sources, weightSeries, dailyTotals, sleepByNight, latest, weightGoal, localDay };
+module.exports = { metricSeries, withFatMass, weighIns, weightHistoryRecords, scaleSources, healthTypes, toRecord, sources, weightSeries, dailyTotals, sleepByNight, latest, weightGoal, localDay };

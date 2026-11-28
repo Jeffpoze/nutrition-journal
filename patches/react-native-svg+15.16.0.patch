@@ -1,0 +1,21 @@
+diff --git a/node_modules/react-native-svg/apple/Utils/RNSVGFabricConversions.h b/node_modules/react-native-svg/apple/Utils/RNSVGFabricConversions.h
+--- a/node_modules/react-native-svg/apple/Utils/RNSVGFabricConversions.h
++++ b/node_modules/react-native-svg/apple/Utils/RNSVGFabricConversions.h
+@@ -14,7 +14,7 @@
+ #import <folly/dynamic.h>
+ 
+ // copied from RCTFollyConvert
+-static id RNSVGConvertFollyDynamicToId(const folly::dynamic &dyn)
++static inline id RNSVGConvertFollyDynamicToId(const folly::dynamic &dyn)
+ {
+   // I could imagine an implementation which avoids copies by wrapping the
+   // dynamic in a derived class of NSDictionary.  We can do that if profiling
+@@ -243,7 +243,7 @@
+   textNode.alignmentBaseline = RCTNSStringFromStringNilIfEmpty(textProps.alignmentBaseline);
+ }
+ 
+-static RNSVGVBMOS intToRNSVGVBMOS(int value)
++static inline RNSVGVBMOS intToRNSVGVBMOS(int value)
+ {
+   switch (value) {
+     case 0:

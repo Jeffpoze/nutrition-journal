@@ -43,6 +43,9 @@ function cleanScan(form, { id, takenAt, source = 'Entered by hand', details = {}
     }
     scan[field.key] = value;
   }
+  if (muscleExceedsLean(scan)) {
+    throw new Error('Check skeletal muscle against the report. It must be below total lean mass.');
+  }
   for (const kind of ['muscle', 'fat']) {
     const values = {};
     for (const segment of segments) {
@@ -91,4 +94,27 @@ function scanChange(scans, key) {
   return Math.round((series[series.length - 1].value - series[0].value) * 10) / 10;
 }
 
-module.exports = { scanFields, segments, cleanScan, scanSeries, scanChange };
+// Restored copies can have a different local ID when the same report was imported on two phones.
+function sameScan(a, b) {
+  if (a.id === b.id) return true;
+  if (!a.takenAt || a.takenAt !== b.takenAt || a.source !== 'Arboleaf report' || b.source !== a.source) return false;
+  return scanFields.every(({ key }) => a[key] === b[key]) && segments.every(({ key }) =>
+    a.segmentMuscle?.[key] === b.segmentMuscle?.[key] && a.segmentFat?.[key] === b.segmentFat?.[key]);
+}
+
+function leanMeasurements(scan) {
+  return [scan.leanMass, scan.softLeanMass, scan.weight != null && scan.fatMass != null ? scan.weight - scan.fatMass : null]
+    .filter((value) => Number.isFinite(value) && value > 0);
+}
+
+function muscleExceedsLean(scan) {
+  return scan.skeletalMuscle != null && leanMeasurements(scan).some((value) => scan.skeletalMuscle >= value);
+}
+
+function suspectMuscle(scan) {
+  if (scan.skeletalMuscle == null) return false;
+  return muscleExceedsLean(scan)
+    || (scan.source === 'Arboleaf report' && !scan.muscleReviewed && !leanMeasurements(scan).length);
+}
+
+module.exports = { scanFields, segments, cleanScan, scanSeries, scanChange, sameScan, suspectMuscle };

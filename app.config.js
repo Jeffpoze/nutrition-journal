@@ -30,6 +30,12 @@ function buildNumber() {
 
 module.exports = ({ config }) => {
   const build = buildNumber();
+  config = {
+    ...config,
+    plugins: [...(config.plugins ?? []), ['expo-sharing', {
+      android: { enabled: true, singleShareMimeTypes: ['application/pdf', 'image/*'], multipleShareMimeTypes: ['image/*'] },
+    }]],
+  };
   if (!build) return withoutPush(withLabel(config));
   return withoutPush(withLabel({
     ...config,

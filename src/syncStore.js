@@ -76,9 +76,11 @@ async function write(db, { kind, id, deleted, body, updated }) {
   if (recordTables[kind]) {
     const table = recordTables[kind];
     if (body) {
+      const payload = kind === 'workout' && body.source === 'REPULSE'
+        ? { ...body, importedAt: new Date().toISOString() } : body;
       await db.runAsync(`INSERT INTO ${table} (id, day, hidden, payload) VALUES (?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET day = excluded.day, hidden = excluded.hidden, payload = excluded.payload`,
-      id, body.day, deleted ? 1 : 0, JSON.stringify(body));
+      id, body.day, deleted ? 1 : 0, JSON.stringify(payload));
     } else await db.runAsync(`UPDATE ${table} SET hidden = 1 WHERE id = ?`, id);
     return true;
   }

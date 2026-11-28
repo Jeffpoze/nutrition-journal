@@ -9,6 +9,15 @@ const backup = require('../src/backup.js');
 
 const at = (day) => new Date(day + 'T12:00:00').toISOString();
 
+test('old uncorroborated muscle readings need review and lean mass cannot pass as skeletal muscle', () => {
+  const legacy = { source: 'Arboleaf report', skeletalMuscle: 168, reviewedReport: true };
+  assert.equal(scans.suspectMuscle(legacy), true);
+  assert.equal(scans.suspectMuscle({ ...legacy, leanMass: 168, muscleReviewed: true }), true);
+  assert.equal(scans.suspectMuscle({ ...legacy, skeletalMuscle: 108.4, leanMass: 168 }), false);
+  assert.throws(() => scans.cleanScan({ weight: '217', fatMass: '49', skeletalMuscle: '168' },
+    { id: 's', takenAt: at('2026-11-27') }), /below total lean mass/);
+});
+
 test('a scan keeps the report values, blanks stay unknown, and impossible numbers are refused', () => {
   const scan = scans.cleanScan({ weight: '180,5', skeletalMuscle: '80.2', visceralFat: '9', bodyWater: '', 'muscle.trunk': '50', 'fat.leftLeg': '6.1' },
     { id: 's1', takenAt: at('2026-11-19') });
@@ -48,4 +57,18 @@ test('a scan keeps the report\'s rating for each part it has a value for, and no
   } });
   assert.deepEqual(scan.segmentMuscleInfo, { trunk: { status: 'Low', normal: 88.6, share: 29.6 } });
   assert.deepEqual(scan.segmentFatInfo, { trunk: { normal: 258.5 } });
+});
+
+test('a repeated report with a different local ID is not restored twice', () => {
+  const scan = { id: 'scan-a', source: 'Arboleaf report', day: '2026-01-02',
+    takenAt: '2026-01-02T12:34:00.000Z', weight: 185, skeletalMuscle: 95 };
+  const copy = { ...scan, id: 'scan-b' };
+  const secondReading = { ...copy, id: 'scan-c', weight: 185.2 };
+  const savedBackup = { favorites: [], settings: {}, workouts: [], doses: [], health: [], scans: [copy, secondReading] };
+  assert.deepEqual(backup.restoreExtras(savedBackup, { favorites: [], settings: {}, scans: [scan] }).scans, [secondReading]);
+});
+
+test('a body scan cannot save total lean mass as skeletal muscle', () => {
+  assert.throws(() => scans.cleanScan({ skeletalMuscle: '160', leanMass: '160' },
+    { id: 's2', takenAt: at('2026-11-19') }), /Check skeletal muscle/);
 });

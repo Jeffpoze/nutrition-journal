@@ -10,14 +10,15 @@ export async function readHealthIntoDb(db, { ask = false } = {}) {
   const changes = await fetchHealthChanges(anchors);
   const nextAnchors = { ...anchors };
   const errors = {};
+  const importedAt = new Date().toISOString();
   await db.withExclusiveTransactionAsync(async (transaction) => {
     for (const [type, change] of Object.entries(changes)) {
       if (change.error) { errors[type] = change.error; continue; }
-      await storage.applyHealthChanges(transaction, change);
+      await storage.applyHealthChanges(transaction, { ...change, records: change.records.map((record) => ({ ...record, importedAt })) });
       nextAnchors[type] = change.anchor;
     }
     await storage.writeSetting(transaction, 'healthAnchors', nextAnchors);
-    await storage.writeSetting(transaction, 'healthLastSync', new Date().toISOString());
+    await storage.writeSetting(transaction, 'healthLastSync', importedAt);
   });
   const doses = await fetchMedicationDoses({ ask });
   if (Array.isArray(doses)) {

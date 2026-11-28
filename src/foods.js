@@ -1,5 +1,7 @@
 // Pure diary logic shared by the screens. No React or storage here so it can be tested in Node.
 const { nutrients } = require('./diary');
+const { gramsIn } = require('./kitchenScale');
+const { isSupplement } = require('./supplements');
 
 const keys = Object.keys(nutrients);
 const mealOrder = ['Breakfast', 'Lunch', 'Dinner', 'Snacks', 'Uncategorized'];
@@ -8,12 +10,13 @@ const round1 = (value) => Math.round(value * 10) / 10;
 
 // Totals with coverage: a nutrient's total is only complete when every entry has a value.
 function dayTotals(entries) {
+  const foods = entries.filter((entry) => !isSupplement(entry));
   return Object.fromEntries(keys.map((key) => {
-    const values = entries.map((entry) => entry[key]).filter((value) => value != null);
+    const values = foods.map((entry) => entry[key]).filter((value) => value != null);
     return [key, {
       value: values.length ? round1(values.reduce((sum, value) => sum + value, 0)) : null,
-      missing: entries.length - values.length,
-      count: entries.length,
+      missing: foods.length - values.length,
+      count: foods.length,
     }];
   }));
 }
@@ -21,6 +24,7 @@ function dayTotals(entries) {
 function groupByMeal(entries) {
   const groups = new Map();
   for (const entry of entries) {
+    if (isSupplement(entry)) continue;
     const meal = entry.meal || 'Uncategorized';
     groups.set(meal, [...(groups.get(meal) ?? []), entry]);
   }
@@ -41,6 +45,7 @@ function toFood(entry) {
   const food = { name: entry.name, amount: entry.amount ?? '' };
   if (entry.brand) food.brand = entry.brand;
   if (entry.barcode) food.barcode = entry.barcode;
+  if (entry.reference) food.reference = entry.reference;
   for (const key of keys) food[key] = entry[key] ?? null;
   return food;
 }
@@ -50,7 +55,7 @@ function recentFoods(entries, limit = 30) {
   const seen = new Set();
   const foods = [];
   for (const entry of entries) {
-    if (entry.hidden || entry.source === 'summary') continue;
+    if (entry.hidden || entry.source === 'summary' || isSupplement(entry)) continue;
     const key = foodKey(entry);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -73,11 +78,19 @@ function scaleAmount(amount, factor) {
 }
 
 // Logging a food again always creates a new entry with its own id and a copy of the values.
-function reuseFood(food, { id, day, meal, factor = 1 }) {
-  if (!(factor > 0)) throw new Error('Enter a serving amount above zero.');
-  const entry = { id, day, meal, name: food.name, amount: scaleAmount(food.amount, factor), time: '', source: 'manual' };
+function reuseFood(food, { id, day, meal, factor = 1, weightGrams }) {
+  if (weightGrams != null) {
+    const originalWeight = gramsIn(food.amount);
+    if (!(originalWeight > 0) || !Number.isFinite(weightGrams) || weightGrams <= 0) {
+      throw new Error('Enter a weight above zero for a food with a known gram portion.');
+    }
+    factor = weightGrams / originalWeight;
+  }
+  if (!Number.isFinite(factor) || !(factor > 0)) throw new Error('Enter a serving amount above zero.');
+  const entry = { id, day, meal, name: food.name, amount: weightGrams == null ? scaleAmount(food.amount, factor) : `${weightGrams} g`, time: '', source: 'manual' };
   if (food.brand) entry.brand = food.brand;
   if (food.barcode) entry.barcode = food.barcode;
+  if (food.reference) entry.reference = food.reference;
   for (const key of keys) entry[key] = food[key] == null ? null : round1(food[key] * factor);
   return entry;
 }
@@ -120,7 +133,7 @@ function missingMacros(entries) {
 
 // Earliest and latest logged time for a day, from entries with a clock time.
 function eatingWindow(entries) {
-  const times = entries.filter((entry) => !entry.hidden && /^\d{1,2}:\d{2}/.test(entry.time ?? '')).map((entry) => entry.time.slice(0, 5).padStart(5, '0')).sort();
+  const times = entries.filter((entry) => !entry.hidden && !isSupplement(entry) && /^\d{1,2}:\d{2}/.test(entry.time ?? '')).map((entry) => entry.time.slice(0, 5).padStart(5, '0')).sort();
   if (!times.length) return null;
   const minutes = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
   return { first: times[0], last: times[times.length - 1], hours: Math.round((minutes(times[times.length - 1]) - minutes(times[0])) / 6) / 10, count: times.length };
@@ -137,7 +150,7 @@ function proteinPicks(foods, { limit = 3, minProtein = 10 } = {}) {
 // Copies a day's foods to another date. Daily totals are skipped: they describe a whole date.
 function copyDay(entries, { day, makeId }) {
   return entries
-    .filter((entry) => !entry.hidden && entry.source !== 'summary')
+    .filter((entry) => !entry.hidden && entry.source !== 'summary' && !isSupplement(entry))
     .map((entry) => reuseFood(toFood(entry), { id: makeId(), day, meal: entry.meal || 'Uncategorized' }));
 }
 
@@ -145,7 +158,7 @@ function copyDay(entries, { day, makeId }) {
 function makeMeal(name, entries, { id, day }) {
   const title = String(name ?? '').trim();
   if (!title) throw new Error('Give the meal a name.');
-  const items = entries.filter((entry) => entry.source !== 'summary').map(toFood);
+  const items = entries.filter((entry) => entry.source !== 'summary' && !isSupplement(entry)).map(toFood);
   if (!items.length) throw new Error('Choose at least one food.');
   return { id, day, name: title, items };
 }
@@ -171,7 +184,7 @@ function filterFoods(foods, query) {
 // Per-day totals for a range of dates, newest last. Days without entries are kept as gaps.
 function rangeSummary(entries, days) {
   const byDay = new Map(days.map((day) => [day, []]));
-  for (const entry of entries) if (!entry.hidden && byDay.has(entry.day)) byDay.get(entry.day).push(entry);
+  for (const entry of entries) if (!entry.hidden && !isSupplement(entry) && byDay.has(entry.day)) byDay.get(entry.day).push(entry);
   const perDay = days.map((day) => ({ day, count: byDay.get(day).length, totals: dayTotals(byDay.get(day)) }));
   const logged = perDay.filter((item) => item.count > 0);
   const averages = Object.fromEntries(keys.map((key) => {

@@ -144,13 +144,14 @@ export function Toast({ message, action, onAction, onHide }) {
 }
 
 // Two to four mutually exclusive options in one rounded track.
-export function Segmented({ options, value, onChange, label }) {
+export function Segmented({ options, value, onChange, label, compact }) {
   return <View style={styles.segmented} accessibilityRole="tablist" accessibilityLabel={label}>
     {options.map((option) => {
       const active = option.value === value;
       return <Press key={String(option.value)} role="tab" selected={active} label={option.label} onPress={() => onChange(option.value)}
-        style={[styles.segment, active && styles.segmentActive]}>
-        <T weight="semibold" color={active ? colors.text : colors.secondary} numberOfLines={1}>{option.label}</T>
+        style={[styles.segment, compact && styles.compactSegment, active && styles.segmentActive]}>
+        <T variant={compact ? 'caption' : 'body'} weight="semibold" color={active ? colors.text : colors.secondary}
+          numberOfLines={compact ? 2 : 1} style={compact && styles.center}>{option.label}</T>
       </Press>;
     })}
   </View>;
@@ -179,6 +180,7 @@ export const styles = StyleSheet.create({
   segmented: { flexDirection: 'row', padding: 4, borderRadius: radius.control + 4, backgroundColor: 'rgba(240, 246, 238, 0.05)', gap: 4 },
   segment: { flex: 1, minHeight: 44, borderRadius: radius.control, alignItems: 'center', justifyContent: 'center',
     paddingHorizontal: space.sm },
+  compactSegment: { paddingHorizontal: 2 },
   segmentActive: { backgroundColor: colors.elevated, borderWidth: 1, borderColor: colors.border },
   field: { gap: 6 },
   input: { minHeight: touch, paddingHorizontal: 14, paddingVertical: 12, borderRadius: radius.control, borderWidth: 1,

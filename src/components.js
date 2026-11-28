@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, gutter, radius, space } from './theme';
 import { Button, Card, Field, IconButton, Notice, Press, Progress, Row, T, styles as ui } from './ui';
 import { grams, labels, number, sourceLabel, units } from './format';
+import { FoodIcon } from './ItemIcons';
 import { Bar, NutrientIcon, nutrientStyle } from './charts';
 
 const mealIcons = { Breakfast: 'sunny-outline', Lunch: 'restaurant-outline', Dinner: 'moon-outline',
@@ -50,7 +51,7 @@ export function NutritionSummary({ totals, goals = {}, empty, onSetGoals }) {
   const missing = missingText(totals);
   return <Card>
     <View style={styles.heroBlock}>
-      <T variant="caption" weight="semibold">Calories logged</T>
+      <Row><NutrientIcon name="kcal" /><T variant="caption" weight="semibold">Calories logged</T></Row>
       {!empty && kcal.value == null ? <T variant="title" color={colors.secondary}>No calorie data yet</T>
         : <Row style={styles.baseline}>
           <T variant="hero" accessibilityLabel={empty ? 'No calories logged' : `${number(kcal.value)} calories`}>
@@ -84,6 +85,7 @@ function EntryRow({ entry, onOpen }) {
   const detail = [entry.brand, entry.amount, entry.source !== 'manual' ? 'Cronometer' : null].filter(Boolean).join(' · ');
   return <Press onPress={() => onOpen(entry)} label={`${entry.name}, ${entry.kcal == null ? 'calories unknown' : number(entry.kcal) + ' calories'}`}
     hint="Opens details" style={styles.entry}>
+    <FoodIcon name={entry.name} brand={entry.brand} />
     <View style={ui.grow}>
       <T weight="semibold" numberOfLines={2}>{entry.name}</T>
       {detail ? <T variant="caption" numberOfLines={1}>{detail}</T> : null}
@@ -130,25 +132,29 @@ export function MealList({ groups, onOpen, onAdd, showEmpty, onSaveMeal, onMealM
   </View>;
 }
 
-export function Sheet({ visible, onClose, title, subtitle, children, footer }) {
+export function Sheet({ visible, onClose, title, subtitle, children, footer, overlay, onCloseOverlay, onShow }) {
   const insets = useSafeAreaInsets();
-  return <Modal visible={visible} onRequestClose={onClose} animationType="slide" transparent statusBarTranslucent>
-    <KeyboardAvoidingView style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <Pressable style={ui.grow} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button" />
-      <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
-        <View style={styles.handle} />
-        <Row style={styles.sheetHeader}>
-          <View style={ui.grow}>
-            <T variant="title" numberOfLines={2}>{title}</T>
-            {subtitle ? <T variant="caption">{subtitle}</T> : null}
-          </View>
-          <IconButton icon="close" label="Close" onPress={onClose} filled />
-        </Row>
-        <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-          contentContainerStyle={styles.sheetBody}>{children}</ScrollView>
-        {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
-      </View>
-    </KeyboardAvoidingView>
+  return <Modal visible={visible} onShow={onShow} onRequestClose={overlay ? onCloseOverlay : onClose} animationType="slide" transparent statusBarTranslucent>
+    <View style={ui.grow}>
+      <KeyboardAvoidingView accessibilityElementsHidden={Boolean(overlay)} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'}
+        style={styles.backdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <Pressable style={ui.grow} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button" />
+        <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
+          <View style={styles.handle} />
+          <Row style={styles.sheetHeader}>
+            <View style={ui.grow}>
+              <T variant="title" numberOfLines={2}>{title}</T>
+              {subtitle ? <T variant="caption">{subtitle}</T> : null}
+            </View>
+            <IconButton icon="close" label="Close" onPress={onClose} filled />
+          </Row>
+          <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+            contentContainerStyle={styles.sheetBody}>{children}</ScrollView>
+          {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
+        </View>
+      </KeyboardAvoidingView>
+      {overlay ? <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>{overlay}</View> : null}
+    </View>
   </Modal>;
 }
 
@@ -178,6 +184,7 @@ export function MealBuilder({ group, onClose, onSave }) {
         <Press role="checkbox" selected={Boolean(picked[entry.id])} label={entry.name}
           onPress={() => setPicked((previous) => ({ ...previous, [entry.id]: !previous[entry.id] }))} style={styles.entry}>
           <Ionicons name={picked[entry.id] ? 'checkbox' : 'square-outline'} size={22} color={picked[entry.id] ? colors.accent : colors.secondary} />
+          <FoodIcon name={entry.name} brand={entry.brand} />
           <View style={ui.grow}>
             <T weight="semibold" numberOfLines={2}>{entry.name}</T>
             <T variant="caption">{[entry.amount, entry.kcal == null ? null : number(entry.kcal) + ' kcal'].filter(Boolean).join(' · ')}</T>

@@ -6,3 +6,4 @@ ios/
 *.jks
 .env*
 dist-ios/
+.DS_Store
