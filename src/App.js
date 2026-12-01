@@ -20,6 +20,7 @@ import { EntrySheet, MealBuilder, Sheet } from './components';
 import { DiaryScreen, ProgressScreen, TodayScreen, workoutState } from './screens';
 import { ImportReview, RemindersCard, SettingsScreen } from './SettingsScreen';
 import LogFoodSheet from './LogFoodSheet';
+import RecipeSheet from './RecipeSheet';
 import WorkoutSheet from './WorkoutSheet';
 import { connectHealth, healthSupported } from './health';
 import { readHealthIntoDb } from './healthSync';
@@ -111,6 +112,7 @@ function Journal() {
   const [rangeKey, setRangeKey] = useState('7');
   const [customRange, setCustomRange] = useState(null);
   const [log, setLog] = useState(null);
+  const [recipeOpen, setRecipeOpen] = useState(false);
   const [open, setOpen] = useState(null);
   const [review, setReview] = useState(null);
   const [selected, setSelected] = useState({});
@@ -681,6 +683,13 @@ function Journal() {
     });
   }
 
+  async function saveRecipe(name, items, recipe) {
+    const meal = makeMeal(name, items, { id: randomUUID(), day: today });
+    await storage.putRecord(db, 'meals', { ...meal, recipe });
+    await reload();
+    setToast({ message: 'Recipe saved under Meals' });
+  }
+
   function deleteMeal(saved) {
     Alert.alert(`Delete ${saved.name}?`, 'Foods you already logged from it stay in your diary.', [
       { text: 'Cancel', style: 'cancel' },
@@ -913,7 +922,7 @@ function Journal() {
     <StatusBar barStyle="light-content" backgroundColor={colors.background} />
     <View style={styles.grow}>
       {tab === 'today' && <TodayScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={today} entries={onDay(today)} supplements={supplementsFor(today)} goals={goals} onOpen={setOpen}
-        onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })}
+        onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })} onRecipe={() => setRecipeOpen(true)}
         onSetGoals={openGoals} onSaveMeal={setBuilding} onMealMenu={(group) => setMealTarget({ group, day: today })}
         workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }}
         dashboard={<TodayDashboard totals={dayTotals(onDay(today))} goals={goals} empty={!onDay(today).length}
@@ -988,6 +997,12 @@ function Journal() {
     {supplement ? <SupplementSheet key={supplement.editing?.id ?? supplement.day} day={supplement.day}
       editing={supplement.editing} recent={recentSupplements} makeId={randomUUID} onSave={saveSupplement} onRemove={remove}
       onClose={() => setSupplement(null)} /> : null}
+    {recipeOpen ? <RecipeSheet key={today} day={today} initialMeal={defaultMeal()} recents={[...recents, ...favorites]}
+      totals={todayTotals} goals={goals} summary={onDay(today).some((entry) => entry.source === 'summary')}
+      makeId={randomUUID} onSave={saveRecipe} onLog={async (items, name) => {
+        await saveMany(items, name);
+        setRecipeOpen(false);
+      }} onClose={() => setRecipeOpen(false)} /> : null}
     <QuickActions visible={adding} onClose={() => setAdding(false)} actions={quickActions} />
     <LogFoodSheet visible={Boolean(log)} day={log?.day ?? today} initialMeal={log?.meal} initialMode={log?.mode}
       initialFood={log?.food} editing={log?.editing} recents={recents} favorites={favorites} savedMeals={meals} makeId={randomUUID}

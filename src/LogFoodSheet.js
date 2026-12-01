@@ -410,6 +410,17 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
         <Preview values={Object.fromEntries(Object.entries(mealTotals({ items: logMeal(saved, { day, meal, factor: amount, makeId: () => 'p' }) }))
           .map(([key, total]) => [key, total.missing ? null : total.value]))} />
       </> : <Notice tone={colors.danger}>Enter an amount above zero.</Notice>}
+      {Array.isArray(saved.recipe?.steps) ? <Card>
+        <T weight="semibold">Recipe directions</T>
+        {saved.recipe.servings > 1 ? <View>
+          <T variant="caption">Original batch · {saved.recipe.servings} servings</T>
+          {Array.isArray(saved.recipe.batch) ? saved.items.map((item, index) =>
+            <T key={index} variant="caption">{saved.recipe.batch[index]} g · {item.name}</T>) : null}
+        </View> : null}
+        {saved.recipe.steps.filter((step) => typeof step === 'string').map((step, index) => (
+          <T key={index}>{index + 1}. {step}</T>
+        ))}
+      </Card> : null}
       <Button kind="ghost" icon="trash-outline" onPress={() => onDeleteMeal(saved)}>Delete this saved meal</Button>
     </>}
 

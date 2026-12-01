@@ -1,6 +1,11 @@
 const fields = ['product_name', 'product_name_en', 'product_name_fr', 'brands', 'quantity', 'serving_size', 'serving_quantity', 'nutriments'];
 const KJ_PER_KCAL = 4.184;
 
+function foodBarcodeDigits(input) {
+  const code = String(input ?? '').trim().replace(/[\s-]+/g, '');
+  return /^\d{8,14}$/.test(code) ? code : null;
+}
+
 async function lookupBarcode(code, { allProducts = false } = {}) {
   if (!/^\d{8,14}$/.test(code)) throw new Error('Scan or enter an 8–14 digit food barcode.');
   const api = 'https://world.openfoodfacts.org/api/v2/product/';
@@ -74,4 +79,4 @@ function scaleProduct(product, grams) {
   }));
 }
 
-module.exports = { lookupBarcode, readProduct, scaleProduct };
+module.exports = { foodBarcodeDigits, lookupBarcode, readProduct, scaleProduct };

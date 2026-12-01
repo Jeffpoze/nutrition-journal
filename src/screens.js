@@ -96,7 +96,7 @@ function RepulseWorkouts({ workouts = [], day, totals, onRemove }) {
   </Card>;
 }
 
-export function TodayScreen({ repulse, onRemoveRepulse, day, entries, goals, onLog, onScan, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal, onMealMenu, next, water, note, supplements }) {
+export function TodayScreen({ repulse, onRemoveRepulse, day, entries, goals, onLog, onScan, onRecipe, onOpen, onSetGoals, workout, body, dashboard, onSaveMeal, onMealMenu, next, water, note, supplements }) {
   const visible = entries.filter((entry) => !entry.hidden);
   const totals = dayTotals(visible);
   const summary = visible.find((entry) => entry.source === 'summary');
@@ -108,6 +108,7 @@ export function TodayScreen({ repulse, onRemoveRepulse, day, entries, goals, onL
       <Button style={ui.grow} kind="primary" icon="add" onPress={() => onLog()}>Log food</Button>
       <Button style={ui.grow} icon="barcode-outline" onPress={onScan}>Scan</Button>
     </Row> : null}
+    {onRecipe ? <Button icon="restaurant-outline" onPress={onRecipe}>What can I cook?</Button> : null}
     {next}
     <RepulseWorkouts workouts={repulse} day={day} totals={totals} onRemove={onRemoveRepulse} />
     {!next && workout ? <WorkoutCard {...workout} day={day} /> : null}
