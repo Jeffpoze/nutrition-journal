@@ -82,3 +82,12 @@ test('matched supplement ingredients add together once per gummy across products
     { name: 'Vitamin D3', strength: 1600, unit: 'IU' },
   ]);
 });
+
+test('barcode products use the front thumbnail when available and skip off-site image links', () => {
+  const small = 'https://images.openfoodfacts.org/images/products/301/762/042/2003/front_en.399.200.jpg';
+  const thumbnail = small.replace('.200.jpg', '.100.jpg');
+  const item = { product_name: 'Example cereal', image_front_small_url: small, image_front_thumb_url: thumbnail };
+  assert.equal(readProduct(item, '3017620422003').photoUrl, thumbnail);
+  assert.equal(readProduct({ ...item, image_front_thumb_url: 'https://images.openfoodfacts.org.invalid/p.jpg' }).photoUrl, small);
+  assert.equal(readProduct({ product_name: 'Example cereal', image_front_url: 'file:///tmp/cereal.jpg' }).photoUrl, undefined);
+});

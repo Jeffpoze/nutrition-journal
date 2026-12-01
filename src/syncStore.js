@@ -1,9 +1,9 @@
 // Connects sync to the local database: which changes are waiting, what each record looks like now,
 // and how a change from the other phone is applied. Remote changes are written directly so they
 // are not uploaded again.
-const { syncedSettings } = require('./storage');
+const { isSyncedSetting } = require('./storage');
 
-const recordTables = { workout: 'workouts', dose: 'doses', meal: 'meals', drink: 'drinks', note: 'notes', scan: 'scans' };
+const recordTables = { workout: 'workouts', dose: 'doses', meal: 'meals', drink: 'drinks', note: 'notes', scan: 'scans', pantry: 'pantry', pantryMove: 'pantryMoves', shopping: 'shopping', mealPlan: 'mealPlans' };
 
 async function stamp(db, kind, id) {
   return db.getFirstAsync('SELECT updated, pending FROM sync_changes WHERE kind = ? AND id = ?', kind, id);
@@ -22,7 +22,7 @@ async function queueEverything(db, now = Date.now()) {
   for (const [kind, table] of Object.entries(recordTables)) {
     await add(kind, (await db.getAllAsync(`SELECT id FROM ${table}`)).map((row) => row.id));
   }
-  const keys = (await db.getAllAsync('SELECT key FROM settings')).map((row) => row.key).filter((key) => syncedSettings.has(key));
+  const keys = (await db.getAllAsync('SELECT key FROM settings')).map((row) => row.key).filter((key) => isSyncedSetting(key));
   await add('setting', keys);
   await add('health', (await db.getAllAsync('SELECT DISTINCT type, day FROM health_samples')).map((row) => `${row.type}|${row.day}`));
 }
@@ -84,7 +84,7 @@ async function write(db, { kind, id, deleted, body, updated }) {
     } else await db.runAsync(`UPDATE ${table} SET hidden = 1 WHERE id = ?`, id);
     return true;
   }
-  if (kind === 'setting' && syncedSettings.has(id)) {
+  if (kind === 'setting' && isSyncedSetting(id)) {
     if (deleted) await db.runAsync('DELETE FROM settings WHERE key = ?', id);
     else await db.runAsync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       id, JSON.stringify(body));

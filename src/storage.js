@@ -83,16 +83,29 @@ const migrations = [
      payload TEXT NOT NULL
    );
    CREATE INDEX IF NOT EXISTS scans_day ON scans(day);`,
+  // 9: pantry stock, movement history, and saved labels on paired phones.
+  `CREATE TABLE pantry (id TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL);
+   CREATE TABLE pantryMoves (id TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL);
+   INSERT INTO sync_changes (kind, id, updated, pending)
+   SELECT 'setting', key, CAST(strftime('%s', 'now') AS INTEGER) * 1000, 1 FROM settings
+   WHERE key GLOB 'packageLabel:*' AND length(key) = 27 AND substr(key, 14) NOT GLOB '*[^0-9]*'
+   ON CONFLICT(kind, id) DO UPDATE SET updated = MAX(excluded.updated, sync_changes.updated + 1), pending = 1;
+   UPDATE settings SET value = '0' WHERE key = 'syncCursor';`,
+  // 10: shopping preferences and dated meals share the same encrypted sync as the pantry.
+  `CREATE TABLE IF NOT EXISTS shopping (id TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS mealPlans (id TEXT PRIMARY KEY NOT NULL, day TEXT NOT NULL, hidden INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL);
+   UPDATE settings SET value = '0' WHERE key = 'syncCursor';`,
 ];
 
 // Records the latest local change to a record so sync can upload it. Stamps only move forward.
 const syncedSettings = new Set(['goals', 'bodyGoals', 'routine', 'doseSchedule']);
+const isSyncedSetting = (key) => syncedSettings.has(key) || /^packageLabel:\d{14}$/.test(key);
 async function touch(db, kind, id) {
   await db.runAsync(`INSERT INTO sync_changes (kind, id, updated, pending) VALUES (?, ?, ?, 1)
     ON CONFLICT(kind, id) DO UPDATE SET updated = MAX(excluded.updated, sync_changes.updated + 1), pending = 1`,
   kind, String(id), Date.now());
 }
-const recordKind = { workouts: 'workout', doses: 'dose', meals: 'meal', drinks: 'drink', notes: 'note', scans: 'scan' };
+const recordKind = { workouts: 'workout', doses: 'dose', meals: 'meal', drinks: 'drink', notes: 'note', scans: 'scan', pantry: 'pantry', pantryMoves: 'pantryMove', shopping: 'shopping', mealPlans: 'mealPlan' };
 
 // Workouts and doses share one shape: a JSON payload per id, newest first, removal as a marker.
 const recordTypes = new Set(Object.keys(recordKind));
@@ -170,7 +183,7 @@ async function readSettings(db) {
 async function writeSetting(db, key, value) {
   await db.runAsync('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     key, JSON.stringify(value));
-  if (syncedSettings.has(key)) await touch(db, 'setting', key);
+  if (isSyncedSetting(key)) await touch(db, 'setting', key);
 }
 
 async function readFavorites(db) {
@@ -226,5 +239,5 @@ async function clearHealthSamples(db) {
 module.exports = {
   applyHealthChanges, readHealthSamples, clearHealthSamples,
   initialize, readEntries, putEntry, hideEntry, unhideEntry, readSettings, writeSetting,
-  readFavorites, putFavorite, removeFavorite, readRecords, putRecord, hideRecord, syncedSettings, schemaVersion: migrations.length,
+  readFavorites, putFavorite, removeFavorite, readRecords, putRecord, hideRecord, isSyncedSetting, schemaVersion: migrations.length,
 };

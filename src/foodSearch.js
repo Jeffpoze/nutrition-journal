@@ -1,6 +1,6 @@
 // Food search across Health Canada's Canadian Nutrient File (bundled, offline) and Open Food Facts (online).
 // Searching never saves anything: results become diary entries only when the user saves a portion.
-const { readProduct } = require('./barcode');
+const { readProduct, productValues } = require('./barcode');
 
 const fold = (text) => String(text ?? '').toLowerCase().replace(/\u0153/g, 'oe').replace(/\u00e6/g, 'ae')
   .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -61,7 +61,7 @@ function toCandidate(food) {
 }
 
 const searchFields = ['code', 'product_name', 'product_name_en', 'product_name_fr', 'brands', 'quantity', 'serving_size',
-  'serving_quantity', 'nutriments'];
+  'serving_quantity', 'serving_quantity_unit', 'nutriments'];
 
 // Open Food Facts search limited to products sold in Canada. Throws a readable error when offline.
 async function searchPackaged(query, { signal, fetchImpl = fetch, limit = 12 } = {}) {
@@ -80,7 +80,7 @@ async function searchPackaged(query, { signal, fetchImpl = fetch, limit = 12 } =
   if (!response.ok) throw new Error('Product search is unavailable right now.');
   const { hits = [] } = await response.json();
   return hits.map((hit) => readProduct(hit, hit.code)).filter(Boolean)
-    .filter((product) => Object.keys(product.per100g).length > 0)
+    .filter((product) => Object.keys(productValues(product)).length > 0)
     .map((product) => ({ ...product, key: 'off:' + product.barcode, origin: 'off' }));
 }
 

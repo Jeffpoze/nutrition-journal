@@ -20,6 +20,14 @@ import { EntrySheet, MealBuilder, Sheet } from './components';
 import { DiaryScreen, ProgressScreen, TodayScreen, workoutState } from './screens';
 import { ImportReview, RemindersCard, SettingsScreen } from './SettingsScreen';
 import LogFoodSheet from './LogFoodSheet';
+import RecipeSheet from './RecipeSheet';
+import PantrySheet, { PantryCard } from './PantrySheet';
+import { pantryStocks, stockForBarcode, validateMovements } from './pantry';
+import { makePlan, shoppingKey, shoppingList, stores } from './shopping';
+import ProductCompare from './ProductCompare';
+import SavedProducts from './SavedProducts';
+import MealPhotoSheet from './MealPhotoSheet';
+import { packageKey } from './packageLabels';
 import WorkoutSheet from './WorkoutSheet';
 import { connectHealth, healthSupported } from './health';
 import { readHealthIntoDb } from './healthSync';
@@ -111,6 +119,14 @@ function Journal() {
   const [rangeKey, setRangeKey] = useState('7');
   const [customRange, setCustomRange] = useState(null);
   const [log, setLog] = useState(null);
+  const [recipeOpen, setRecipeOpen] = useState(false);
+  const [pantryOpen, setPantryOpen] = useState(null);
+  const [stocks, setStocks] = useState([]);
+  const [pantryMoves, setPantryMoves] = useState([]);
+  const [shopping, setShopping] = useState([]);
+  const [mealPlans, setMealPlans] = useState([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [photoDay, setPhotoDay] = useState(null);
   const [open, setOpen] = useState(null);
   const [review, setReview] = useState(null);
   const [selected, setSelected] = useState({});
@@ -157,10 +173,15 @@ function Journal() {
   const lock = useRef(false);
 
   const reload = useCallback(async ({ fromSync = false } = {}) => {
-    const [all, favs, prefs, sessions, health, doseList, mealList, drinkList, noteList, scanList] = await Promise.all([storage.readEntries(db),
+    const [all, favs, prefs, sessions, health, doseList, mealList, drinkList, noteList, scanList, pantry, movements, shoppingRows, plannedMeals] = await Promise.all([storage.readEntries(db),
       storage.readFavorites(db), storage.readSettings(db), storage.readRecords(db, 'workouts'), storage.readHealthSamples(db),
       storage.readRecords(db, 'doses'), storage.readRecords(db, 'meals'), storage.readRecords(db, 'drinks'), storage.readRecords(db, 'notes'),
-      storage.readRecords(db, 'scans')]);
+      storage.readRecords(db, 'scans'), storage.readRecords(db, 'pantry'), storage.readRecords(db, 'pantryMoves'),
+      storage.readRecords(db, 'shopping'), storage.readRecords(db, 'mealPlans')]);
+    setStocks(pantryStocks(pantry, movements));
+    setPantryMoves(movements);
+    setShopping(shoppingRows);
+    setMealPlans(plannedMeals);
     setScans(scanList);
     setMeals(mealList);
     setDrinks(drinkList);
@@ -570,6 +591,8 @@ function Journal() {
   const quickActions = [
     { primary: true, label: 'Log food', icon: 'restaurant-outline', onPress: () => startLog(targetDay) },
     { primary: true, label: 'Barcode', icon: 'barcode-outline', onPress: () => startLog(targetDay, undefined, { mode: 'scan' }) },
+    { label: 'Meal photo', icon: 'camera-outline', onPress: () => afterSheet(() => setPhotoDay(targetDay)) },
+    { label: 'Compare products', icon: 'swap-horizontal-outline', onPress: () => afterSheet(() => setCompareOpen(true)) },
     { label: 'Manual entry', icon: 'create-outline', onPress: () => startLog(targetDay, undefined, { mode: 'manual' }) },
     { label: 'Copy yesterday', icon: 'copy-outline', onPress: onDay(yesterday).some((entry) => entry.source !== 'summary')
       ? () => afterSheet(() => copyToToday(yesterday)) : undefined, note: onDay(yesterday).length ? undefined : 'Nothing yesterday' },
@@ -651,20 +674,129 @@ function Journal() {
   const supplementsFor = (day) => <SupplementCard entries={supplementLogs.filter((entry) => entry.day === day)}
     onAdd={() => setSupplement({ day })} onOpen={openSupplement} />;
 
-  // Logs every food of a saved meal at once. Resolves true once saved.
-  async function saveMany(logged, name) {
-    const items = logged.map(stampTime);
-    const day = items[0]?.day;
-    const current = (await storage.readEntries(db, day)).filter((item) => !item.hidden);
-    if (current.some((item) => item.source === 'summary')) throw new Error('This date uses a Cronometer daily total. Remove it before logging foods.');
+  const groceries = useMemo(() => shoppingList({ stocks, plans: mealPlans, records: shopping, movements: pantryMoves, today }),
+    [stocks, mealPlans, shopping, pantryMoves, today]);
+
+  function purchaseDetails(item) {
+    return { name: item.name, barcode: item.barcode, location: item.location, shoppingAliases: item.shoppingAliases };
+  }
+
+  async function addShoppingItem(name, store) {
+    const record = { id: randomUUID(), day: today, name: name.trim(), type: 'manual', store, since: Date.now() };
+    if (!shoppingKey(record) || !stores.includes(store)) throw new Error('Enter an item name and choose a store.');
+    await storage.putRecord(db, 'shopping', record);
+    await reload();
+  }
+
+  async function setShoppingStore(item, store) {
+    const key = shoppingKey(item);
+    if (!key || !stores.includes(store)) throw new Error('Choose a store.');
+    await storage.putRecord(db, 'shopping', { ...purchaseDetails(item), id: `store:${key}`, day: today, type: 'store', store });
+    await reload();
+  }
+
+  async function checkShoppingItems(ids, checked) {
     await db.withExclusiveTransactionAsync(async (transaction) => {
+      const records = await storage.readRecords(transaction, 'shopping');
+      for (const item of records.filter((record) => record.type === 'manual' && ids.includes(record.id))) {
+        if (checked == null) await storage.hideRecord(transaction, 'shopping', item.id);
+        else await storage.putRecord(transaction, 'shopping', { ...item, checked, since: checked ? item.since : Date.now() });
+      }
+    });
+    await reload();
+  }
+
+  async function planMeal(id, day, portions) {
+    const plan = makePlan(meals.find((meal) => meal.id === id), day, portions, randomUUID());
+    if (day < today) throw new Error('Choose today or a future date.');
+    await storage.putRecord(db, 'mealPlans', plan);
+    await reload();
+  }
+
+  async function updatePlan(id, done) {
+    await db.withExclusiveTransactionAsync(async (transaction) => {
+      const plan = (await storage.readRecords(transaction, 'mealPlans')).find((item) => item.id === id);
+      if (!plan) return;
+      if (done == null) await storage.hideRecord(transaction, 'mealPlans', id);
+      else await storage.putRecord(transaction, 'mealPlans', { ...plan, done });
+    });
+    await reload();
+  }
+
+  async function addPantryItem(details, quantity) {
+    await db.withExclusiveTransactionAsync(async (transaction) => {
+      const key = packageKey(details.barcode);
+      const items = key ? await storage.readRecords(transaction, 'pantry') : [];
+      const existing = stockForBarcode(items, details.barcode, details.location);
+      if (existing && existing.unit !== details.unit) {
+        throw new Error(`This item is tracked in ${existing.unit}. Use the same unit to restock it.`);
+      }
+      const id = existing?.id ?? randomUUID();
+      const item = existing ? { ...existing, shoppingAliases: [...new Set([...(existing.shoppingAliases ?? []), ...(details.shoppingAliases ?? [])])] }
+        : { ...details, id, day: today };
+      if (!existing || details.shoppingAliases?.length) await storage.putRecord(transaction, 'pantry', item);
+      await storage.putRecord(transaction, 'pantryMoves', { id: randomUUID(), day: today, pantryId: id, delta: quantity,
+        at: Date.now(), purchase: purchaseDetails(item) });
+    });
+    await reload();
+  }
+
+  async function editPantryItem(id, details) {
+    await db.withExclusiveTransactionAsync(async (transaction) => {
+      const items = await storage.readRecords(transaction, 'pantry');
+      const item = items.find((record) => record.id === id);
+      if (!item) throw new Error('This pantry item is unavailable.');
+      if (details.location !== item.location && stockForBarcode(items, item.barcode, details.location)) {
+        throw new Error('This product is already tracked in that location. Edit its stock from that section.');
+      }
+      await storage.putRecord(transaction, 'pantry', { ...item, ...details });
+    });
+    await reload();
+  }
+
+  async function adjustPantry(pantryId, delta, unit, shoppingAlias) {
+    await saveMany([], '', [{ pantryId, delta, unit, shoppingAlias }]);
+  }
+
+  async function saveMany(logged, name, withdrawals = []) {
+    const items = logged.map(stampTime);
+    const moves = withdrawals.map((move) => ({ ...move, id: randomUUID(), day: today }));
+    await db.withExclusiveTransactionAsync(async (transaction) => {
+      if (items.length) {
+        const current = await storage.readEntries(transaction, items[0].day);
+        if (current.some((item) => !item.hidden && item.source === 'summary')) {
+          throw new Error('This date uses a Cronometer daily total. Remove it before logging foods.');
+        }
+      }
+      if (moves.length) {
+        const [pantry, history] = await Promise.all([
+          storage.readRecords(transaction, 'pantry'), storage.readRecords(transaction, 'pantryMoves'),
+        ]);
+        validateMovements(pantryStocks(pantry, history), moves);
+        for (const { shoppingAlias, ...move } of moves) {
+          if (move.delta <= 0) {
+            await storage.putRecord(transaction, 'pantryMoves', move);
+            continue;
+          }
+          const current = pantry.find((item) => item.id === move.pantryId);
+          const item = shoppingAlias ? { ...current, shoppingAliases: [...new Set([...(current.shoppingAliases ?? []), shoppingAlias])] } : current;
+          if (shoppingAlias) await storage.putRecord(transaction, 'pantry', item);
+          await storage.putRecord(transaction, 'pantryMoves', { ...move, at: Date.now(), purchase: purchaseDetails(item) });
+        }
+      }
       for (const item of items) await storage.putEntry(transaction, item);
     });
     await reload();
-    setLog(null);
-    setToast({ message: `Logged ${name} · ${plural(items.length, 'food')}`, action: 'Undo', onAction: async () => {
+    if (items.length) setLog(null);
+    const message = items.length
+      ? moves.length ? `Logged ${name} · pantry updated` : `Logged ${name} · ${plural(items.length, 'food')}`
+      : 'Pantry updated';
+    setToast({ message, action: 'Undo', onAction: async () => {
       await db.withExclusiveTransactionAsync(async (transaction) => {
         for (const item of items) await storage.hideEntry(transaction, item.id);
+        for (const move of moves) {
+          await storage.putRecord(transaction, 'pantryMoves', { id: randomUUID(), day: move.day, pantryId: move.pantryId, unit: move.unit, delta: -move.delta, undoOf: move.id });
+        }
       });
       await reload();
     } });
@@ -679,6 +811,21 @@ function Journal() {
       setBuilding(null);
       setToast({ message: `Saved ${saved.name} · find it under Meals in Log food` });
     });
+  }
+
+  async function rememberPackage(product) {
+    const key = packageKey(product.barcode);
+    if (!key) return;
+    await storage.writeSetting(db, key, product);
+    setSettings((current) => ({ ...current, [key]: product }));
+    scheduleSync();
+  }
+
+  async function saveRecipe(name, items, recipe) {
+    const meal = makeMeal(name, items, { id: randomUUID(), day: today });
+    await storage.putRecord(db, 'meals', { ...meal, recipe });
+    await reload();
+    setToast({ message: 'Recipe saved under Meals' });
   }
 
   function deleteMeal(saved) {
@@ -879,6 +1026,12 @@ function Journal() {
         plural(extras.drinks.length, 'water log') + ', ' + plural(extras.notes.length, 'note') + ' and ' + plural(extras.scans.length, 'body scan') + ' to add',
         plural(extras.health.length, 'Apple Health sample') + ' to copy',
       ];
+      if (extras.pantry.length || extras.pantryMoves.length) {
+        lines.push(plural(extras.pantry.length, 'pantry item') + ' and ' + plural(extras.pantryMoves.length, 'stock change') + ' to add');
+      }
+      if (extras.shopping.length || extras.mealPlans.length) {
+        lines.push(plural(extras.shopping.length, 'shopping record') + ' and ' + plural(extras.mealPlans.length, 'planned meal') + ' to add');
+      }
       if (preview.conflicts.length) lines.push(plural(preview.conflicts.length, 'entry') + ' skipped: daily total and foods on the same date');
       Alert.alert('Restore backup from ' + (backup.exportedAt ?? '').slice(0, 10) + '?', lines.join('\n') +
         '\n\nNothing on this phone is deleted except entries removed in the backup.', [
@@ -913,7 +1066,9 @@ function Journal() {
     <StatusBar barStyle="light-content" backgroundColor={colors.background} />
     <View style={styles.grow}>
       {tab === 'today' && <TodayScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={today} entries={onDay(today)} supplements={supplementsFor(today)} goals={goals} onOpen={setOpen}
-        onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })}
+        onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })} onRecipe={() => setRecipeOpen(true)}
+        pantry={<PantryCard stocks={stocks} shoppingCount={groceries.needed.length} onPress={() => setPantryOpen('inventory')}
+          onShopping={() => setPantryOpen('shopping')} />}
         onSetGoals={openGoals} onSaveMeal={setBuilding} onMealMenu={(group) => setMealTarget({ group, day: today })}
         workout={{ routine, session: todaySession, week: trainingWeek, onStart: openWorkout }}
         dashboard={<TodayDashboard totals={dayTotals(onDay(today))} goals={goals} empty={!onDay(today).length}
@@ -960,6 +1115,7 @@ function Journal() {
         medication={<DosesCard doses={doses} schedule={doseSchedule} onLogDose={() => setDosing(true)} onEditDose={setDosing} onTaken={takenNow}
           onSchedule={() => setScheduling(true)} />} />}
       {tab === 'settings' && <SettingsScreen initialPage={settingsPage}
+        savedProducts={<SavedProducts settings={settings} onSave={rememberPackage} />}
         connectionStatus={syncStatus.last?.error ? 'Phone sync needs attention' : syncStatus.last?.ok
           ? `Phone sync · ${shortDay(localDay(new Date(syncStatus.last.ok)))} at ${clockTime(syncStatus.last.ok)}`
           : settings.healthLastSync ? `Apple Health · ${shortDay(localDay(new Date(settings.healthLastSync)))} at ${clockTime(settings.healthLastSync)}`
@@ -988,10 +1144,27 @@ function Journal() {
     {supplement ? <SupplementSheet key={supplement.editing?.id ?? supplement.day} day={supplement.day}
       editing={supplement.editing} recent={recentSupplements} makeId={randomUUID} onSave={saveSupplement} onRemove={remove}
       onClose={() => setSupplement(null)} /> : null}
+    {pantryOpen ? <PantrySheet startPage={pantryOpen} stocks={stocks} settings={settings} onRememberPackage={rememberPackage}
+      onClose={() => setPantryOpen(null)} onAdd={addPantryItem} onEdit={editPantryItem} onAdjust={adjustPantry}
+      shopping={{ list: groceries, meals, plans: mealPlans, today, onAdd: addShoppingItem, onStore: setShoppingStore,
+        onCheck: checkShoppingItems, onPlan: planMeal, onPlanDone: updatePlan, onRemovePlan: updatePlan }} /> : null}
+    {recipeOpen ? <RecipeSheet key={today} day={today} initialMeal={defaultMeal()} recents={[...recents, ...favorites]}
+      totals={todayTotals} goals={goals} summary={onDay(today).some((entry) => entry.source === 'summary')}
+      stocks={stocks} packageSettings={settings} onRememberPackage={rememberPackage} makeId={randomUUID} onSave={saveRecipe} onLog={async (items, name, moves) => {
+        await saveMany(items, name, moves);
+        setRecipeOpen(false);
+      }} onClose={() => setRecipeOpen(false)} /> : null}
+    {compareOpen ? <ProductCompare settings={settings} totals={todayTotals} goals={goals} onRemember={rememberPackage}
+      onClose={() => setCompareOpen(false)} /> : null}
+    {photoDay ? <MealPhotoSheet key={photoDay} day={photoDay} initialMeal={defaultMeal()} makeId={randomUUID}
+      recents={[...recents, ...favorites]} onClose={() => setPhotoDay(null)} onLog={async (items) => {
+        await saveMany(items, 'meal photo');
+        setPhotoDay(null);
+      }} /> : null}
     <QuickActions visible={adding} onClose={() => setAdding(false)} actions={quickActions} />
     <LogFoodSheet visible={Boolean(log)} day={log?.day ?? today} initialMeal={log?.meal} initialMode={log?.mode}
       initialFood={log?.food} editing={log?.editing} recents={recents} favorites={favorites} savedMeals={meals} makeId={randomUUID}
-      onClose={() => setLog(null)} onSave={saveEntry} onSaveMany={saveMany} onDeleteMeal={deleteMeal} />
+      packageSettings={settings} onRememberPackage={rememberPackage} onClose={() => setLog(null)} onSave={saveEntry} onSaveMany={saveMany} onDeleteMeal={deleteMeal} />
     <PairingSheet code={pairCode} onClose={() => setPairCode(null)} />
     <JoinSheet visible={joining} onClose={() => setJoining(false)} onJoin={joinSync} />
     <MealBuilder group={building} onClose={() => setBuilding(null)} onSave={saveMeal} />
@@ -1024,7 +1197,7 @@ function Journal() {
 
 // Suggests the meal by time of day; the sheet always shows it before saving.
 // Every record list that backups carry and restores merge, in one place so none is left out.
-const recordNames = ['workouts', 'doses', 'meals', 'drinks', 'notes', 'scans'];
+const recordNames = ['workouts', 'doses', 'meals', 'drinks', 'notes', 'scans', 'pantry', 'pantryMoves', 'shopping', 'mealPlans'];
 async function recordLists(database) {
   const lists = {};
   for (const name of recordNames) lists[name] = await storage.readRecords(database, name);

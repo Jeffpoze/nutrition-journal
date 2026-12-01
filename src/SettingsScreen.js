@@ -79,7 +79,7 @@ export function RemindersCard({ choices, routine, doseSchedule, onChange }) {
   </Card>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, aiCoach, reminders, imported = 0, initialPage, connectionStatus }) {
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, aiCoach, reminders, imported = 0, initialPage, connectionStatus, savedProducts }) {
   const [page, setPage] = useState(initialPage ?? null);
   useEffect(() => {
     if (!page) return;
@@ -90,6 +90,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
     { id: 'goals', title: 'Goals', icon: 'flag-outline', body: 'Nutrition, hydration, and target weight' },
     { id: 'connections', title: 'Connections', icon: 'sync-outline', body: connectionStatus },
     { id: 'reminders', title: 'Reminders', icon: 'notifications-outline', body: 'Workouts and medication doses' },
+    { id: 'products', title: 'Saved products', icon: 'pricetags-outline', body: 'Edit package nutrition and cooking directions' },
     { id: 'data', title: 'Data & Backup', icon: 'folder-outline', body: 'Cronometer imports, backups, and restore' },
   ];
   const [draft, setDraft] = useState({});
@@ -160,6 +161,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
       <T variant="caption" style={ui.center}>Food data: Canadian Nutrient File 2015, Health Canada (Open Government Licence – Canada) · USDA FoodData Central SR Legacy (public domain) · Open Food Facts (Open Database License).</T>
     </View>
     </> : null}
+    {page === 'products' ? savedProducts : null}
     {page === 'reminders' ? reminders : null}
     {page === 'connections' ? <>{sync}{health}<FoodScaleCard />{aiCoach}</> : null}
   </Screen>;

@@ -1,5 +1,5 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Svg, { Ellipse, Path, Rect } from 'react-native-svg';
 import { colors } from './theme';
@@ -19,6 +19,13 @@ const foods = [
   [/\b(bread|toast|pain)\b/, '🍞'],
   [/\b(coffee|cafe)\b/, '☕'],
   [/\b(soda|energy drink)\b/, '🥤'],
+  [/\b(beans?|lentils?|chickpeas?|haricots?|lentilles?)\b/, '🫘'],
+  [/\b(carrot|carrots|carottes?)\b/, '🥕'],
+  [/\b(tomato|tomatoes|tomates?)\b/, '🍅'],
+  [/\b(berries|blueberr(?:y|ies)|bleuets?)\b/, '🫐'],
+  [/\b(cheese|fromage)\b/, '🧀'],
+  [/\b(pasta|spaghetti|noodles|pates)\b/, '🍝'],
+  [/\b(spices?|pepper|paprika|poivre|piment)\b/, '🌶️'],
 ];
 
 const exercises = [
@@ -50,18 +57,28 @@ function ProteinBar({ barebells }) {
   </Svg>;
 }
 
-export function FoodIcon({ name, brand }) {
+function FoodBadge({ photoUrl, size, children }) {
+  const [status, setStatus] = useState('loading');
+  return <View style={[styles.badge, { width: size, height: size }]} accessibilityElementsHidden
+    importantForAccessibility="no-hide-descendants">
+    {status !== 'ready' ? children : null}
+    {photoUrl && status !== 'failed' ? <Image source={{ uri: photoUrl }} resizeMode="contain" fadeDuration={0}
+      style={[styles.photo, status !== 'ready' && styles.hidden]} onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} /> : null}
+  </View>;
+}
+
+export function FoodIcon({ name, brand, photoUrl, size = 32 }) {
   const words = [name, brand].filter(Boolean).join(' ').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   const monster = /\bmonster\b/.test(words);
   const barebells = /\bbarebells\b/.test(words);
   const proteinBar = barebells || /\b(protein bars?|barres? proteinees?)\b/.test(words);
   const symbol = foods.find(([pattern]) => pattern.test(words))?.[1];
-  return <View style={styles.badge} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+  return <FoodBadge key={photoUrl} photoUrl={photoUrl} size={size}>
     {monster ? <MonsterCan light={/\b(ultra|white|blanc)\b/.test(words)} />
       : proteinBar ? <ProteinBar barebells={barebells} />
       : symbol ? <Text style={styles.emoji} allowFontScaling={false}>{symbol}</Text>
       : <MaterialCommunityIcons name="food-apple-outline" color={colors.secondary} size={18} />}
-  </View>;
+  </FoodBadge>;
 }
 
 export function ExerciseIcon({ name }) {
@@ -73,5 +90,7 @@ export function ExerciseIcon({ name }) {
 
 const styles = StyleSheet.create({
   badge: { width: 32, height: 32, borderRadius: 10, backgroundColor: colors.elevated, alignItems: 'center', justifyContent: 'center' },
+  photo: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%', borderRadius: 10 },
+  hidden: { opacity: 0 },
   emoji: { fontSize: 19, lineHeight: 24 },
 });

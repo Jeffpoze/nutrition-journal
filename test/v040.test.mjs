@@ -124,7 +124,7 @@ test('drinks and notes are stored, synced and removable like other records', asy
   const two = phone();
   await storage.initialize(one);
   await storage.initialize(two);
-  assert.equal(storage.schemaVersion, 8);
+  assert.equal((await one.getFirstAsync('PRAGMA user_version')).user_version, storage.schemaVersion);
   await storage.putRecord(one, 'drinks', { id: 'd1', day: '2026-11-19', ml: 250, at: '2026-11-19T15:00:00.000Z' });
   await storage.putRecord(one, 'notes', { id: 'note-2026-11-19', day: '2026-11-19', text: 'Felt good' });
   for (const [kind, id] of [['drink', 'd1'], ['note', 'note-2026-11-19']]) {
@@ -136,5 +136,100 @@ test('drinks and notes are stored, synced and removable like other records', asy
   assert.equal((await storage.readRecords(two, 'notes'))[0].text, 'Felt good');
   await storage.hideRecord(one, 'drinks', 'd1');
   assert.equal((await storage.readRecords(one, 'drinks')).length, 0);
-  assert.ok(storage.syncedSettings.has('doseSchedule'));
+  assert.ok(storage.isSyncedSetting('doseSchedule'));
+});
+
+test('pantry stock sync combines cooking from both phones and keeps fridge stock separate', async () => {
+  const { pantryStocks, parseStockAmount, stockForBarcode, recipeWithdrawals, validateMovements } = require('../src/pantry.js');
+  const { buildBackup, readBackup, restoreExtras } = require('../src/backup.js');
+  const one = phone();
+  const two = phone();
+  await storage.initialize(one);
+  await storage.initialize(two);
+  const day = '2026-11-19';
+  const item = { id: 'freezer-chicken', day, name: 'Chipotle chicken', location: 'Freezer', unit: 'g', threshold: 150, barcode: '012345678905' };
+  const fridge = { ...item, id: 'fridge-chicken', location: 'Fridge' };
+  const sync = async (origin, destination, kind, id) => {
+    const stamp = await origin.getFirstAsync('SELECT updated FROM sync_changes WHERE kind = ? AND id = ?', kind, id);
+    return apply(destination, await build(origin, { kind, id, updated: stamp.updated }));
+  };
+  for (const stock of [item, fridge]) {
+    await storage.putRecord(one, 'pantry', stock);
+    await sync(one, two, 'pantry', stock.id);
+    await storage.putRecord(one, 'pantryMoves', { id: stock.id, day, pantryId: stock.id, delta: parseStockAmount('1', 'kg') });
+    await sync(one, two, 'pantryMove', stock.id);
+  }
+  assert.equal(stockForBarcode([fridge, item], '00012345678905', 'Freezer').id, item.id);
+  assert.equal(stockForBarcode([fridge, item], '00012345678905', 'Pantry'), undefined);
+  const withdrawal = recipeWithdrawals([{ pantryId: item.id }, { name: 'Rice' }], ['150', '120']);
+  for (const [device, id] of [[one, 'cook-1'], [two, 'cook-2'], [one, 'cook-3']]) {
+    await storage.putRecord(device, 'pantryMoves', { ...withdrawal[0], id, day });
+  }
+  await sync(two, one, 'pantryMove', 'cook-2');
+  await sync(one, two, 'pantryMove', 'cook-1');
+  await sync(one, two, 'pantryMove', 'cook-3');
+  for (const device of [one, two]) {
+    const pantry = await storage.readRecords(device, 'pantry');
+    const pantryMoves = await storage.readRecords(device, 'pantryMoves');
+    const stocks = pantryStocks(pantry, pantryMoves);
+    const frozen = stocks.find((stock) => stock.id === item.id);
+    assert.equal(frozen.quantity, 550);
+    assert.equal(frozen.low, false);
+    assert.equal(stocks.find((stock) => stock.id === fridge.id).quantity, 1000);
+    assert.throws(() => validateMovements(stocks, [{ ...withdrawal[0], delta: -551 }]), /Only 550 g/);
+    const nearlyEmpty = pantryStocks(pantry, [...pantryMoves, { ...withdrawal[0], delta: -400 }]).find((stock) => stock.id === item.id);
+    assert.equal(nearlyEmpty.quantity, 150);
+    assert.equal(nearlyEmpty.low, true);
+    const backup = readBackup(buildBackup([], { pantry, pantryMoves }));
+    const restored = restoreExtras(backup, { favorites: [], settings: {} });
+    assert.deepEqual(pantryStocks(restored.pantry, restored.pantryMoves), stocks);
+  }
+});
+
+test('migration queues existing verified package labels and new labels sync by barcode', async () => {
+  const { packageKey } = require('../src/packageLabels.js');
+  const old = phone();
+  await storage.initialize(old);
+  await old.execAsync('DROP TABLE pantry; DROP TABLE pantryMoves; PRAGMA user_version = 8');
+  const key = packageKey('012345678905');
+  const product = { name: 'Example protein bar', barcode: '012345678905', basisUnit: 'serving', per100: { kcal: 20000 } };
+  await old.runAsync('INSERT INTO settings (key, value) VALUES (?, ?)', key, JSON.stringify(product));
+  await old.runAsync('INSERT INTO settings (key, value) VALUES (?, ?)', 'packageLabel:invalid', '{}');
+  await old.runAsync('INSERT INTO settings (key, value) VALUES (?, ?)', 'syncCursor', '42');
+  await storage.initialize(old);
+  assert.equal((await storage.readSettings(old)).syncCursor, 0);
+  const pending = await old.getAllAsync('SELECT kind, id, updated FROM sync_changes WHERE pending = 1');
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].id, key);
+  const other = phone();
+  await storage.initialize(other);
+  assert.equal(await apply(other, await build(old, pending[0])), true);
+  assert.deepEqual((await storage.readSettings(other))[key], product);
+  const alternateKey = packageKey('098765432109');
+  await storage.writeSetting(other, alternateKey, { name: 'Example drink', barcode: '098765432109' });
+  assert.equal((await other.getFirstAsync('SELECT pending FROM sync_changes WHERE kind = ? AND id = ?', 'setting', alternateKey)).pending, 1);
+});
+
+test('shopping and planned meals can sync and restore without changing inventories', async () => {
+  const { buildBackup, readBackup, restoreExtras } = require('../src/backup.js');
+  const { makePlan } = require('../src/shopping.js');
+  const one = phone();
+  const two = phone();
+  await storage.initialize(one);
+  await storage.initialize(two);
+  const day = '2026-12-01';
+  const shopping = [{ id: 'list-item', day, type: 'manual', name: 'Broccoli', store: 'Costco', since: 15 }];
+  const mealPlans = [makePlan({ name: 'Chicken bowls', items: [{ name: 'Broccoli', amount: '80 g' }] }, day, 2, 'plan-id')];
+  const details = { shopping, mealPlans };
+  for (const [table, kind] of [['shopping', 'shopping'], ['mealPlans', 'mealPlan']]) {
+    const [record] = details[table];
+    await storage.putRecord(one, table, record);
+    const { updated } = await one.getFirstAsync('SELECT updated FROM sync_changes WHERE kind = ? AND id = ?', kind, record.id);
+    assert.equal(await apply(two, await build(one, { kind, id: record.id, updated })), true);
+    assert.deepEqual(await storage.readRecords(two, table), [record]);
+  }
+  const restored = restoreExtras(readBackup(buildBackup([], details)), { favorites: [], settings: {} });
+  assert.deepEqual(restored.shopping, shopping);
+  assert.deepEqual(restored.mealPlans, mealPlans);
+  assert.deepEqual(restored.pantry, []);
 });
