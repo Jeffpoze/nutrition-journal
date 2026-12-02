@@ -42,7 +42,7 @@ export const number = (value) => (value == null ? '—' : whole(Math.round(value
 export const grams = (value) => (value == null ? '—' : tenths(Math.round(value * 10) / 10) + ' g');
 
 export const sourceLabel = (entry) => ({
-  manual: 'Logged in app' + ({ cnf: ' · Canadian Nutrient File', usda: ' · USDA FoodData Central', off: ' · Open Food Facts' }[entry.reference?.db]
+  manual: 'Logged in app' + ({ cnf: ' · Canadian Nutrient File', usda: ' · USDA FoodData Central', off: ' · Open Food Facts', label: ' · Confirmed package label' }[entry.reference?.db]
     ?? (entry.barcode ? ' · barcode' : '')),
   cronometer: 'Cronometer import',
   summary: 'Cronometer daily total',

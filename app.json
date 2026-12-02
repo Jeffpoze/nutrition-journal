@@ -28,7 +28,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Nutrition Journal to scan food barcodes.",
+          "cameraPermission": "Allow NutriJournal to scan barcodes and photograph package labels and meals.",
           "recordAudioAndroid": false,
           "microphonePermission": false
         }

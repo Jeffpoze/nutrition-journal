@@ -1,19 +1,21 @@
 diff --git a/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift b/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift
 --- a/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift
 +++ b/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift
-@@ -4,36 +4,50 @@
+@@ -4,36 +4,56 @@
  public class ExpoTextExtractorModule: Module {
      public func definition() -> ModuleDefinition {
          Name("ExpoTextExtractor")
 +        Constant("isSupported") { true }
- 
+-
++
 -        Constants([
 -            "isSupported": true
 -        ])
 +        AsyncFunction("extractTextFromImage") { (url: URL) in
 +            try self.recognize(url).map(\.text)
 +        }
- 
+-
++
 -        AsyncFunction("extractTextFromImage") { (url: URL, promise: Promise) in
 -            do {
 -                let imageData = try Data(contentsOf: url)
@@ -21,25 +23,36 @@ diff --git a/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift 
 -                guard let cgImage = image?.cgImage else {
 -                    throw Exception.init(name: "err", description: "err")
 -                }
-+        AsyncFunction("extractTextLayoutsFromImage") { (url: URL) in
-+            let observations = try self.recognize(url)
-+            return [observations.map(\.text), self.readRows(observations)]
++        AsyncFunction("classifyMealPhoto") { (url: URL) in
++            let request = VNClassifyImageRequest()
++            try VNImageRequestHandler(url: url).perform([request])
++            return (request.results ?? []).filter { $0.confidence >= 0.15 }.prefix(25).map(\.identifier)
 +        }
-+    }
- 
+-
++
 -                let requestHandler = VNImageRequestHandler(cgImage: cgImage)
 -                let request = VNRecognizeTextRequest { (request, error ) in
 -                    guard let observations = request.results as? [VNRecognizedTextObservation] else {
 -                        return promise.resolve([])
 -                    }
++        AsyncFunction("extractTextLayoutsFromImage") { (url: URL) in
++            let observations = try self.recognize(url)
++            return [observations.map(\.text), self.readRows(observations)]
++        }
++    }
+-
++
+-                    let recognizedTexts = observations.compactMap { observation in
+-                        observation.topCandidates(1).first?.string
+-                    }
 +    private struct TextBox {
 +        let text: String
 +        let bounds: CGRect
 +    }
- 
--                    let recognizedTexts = observations.compactMap { observation in
--                        observation.topCandidates(1).first?.string
--                    }
+-
++
+-                    promise.resolve(recognizedTexts)
+-                }
 +    private func recognize(_ url: URL) throws -> [TextBox] {
 +        let imageData = try Data(contentsOf: url)
 +        guard let image = UIImage(data: imageData)?.cgImage else {
@@ -53,10 +66,8 @@ diff --git a/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift 
 +            return TextBox(text: text, bounds: observation.boundingBox)
 +        }
 +    }
- 
--                    promise.resolve(recognizedTexts)
--                }
 -
++
 -                try requestHandler.perform([request])
 -            } catch {
 -                promise.reject(error)
@@ -75,4 +86,52 @@ diff --git a/node_modules/expo-text-extractor/ios/ExpoTextExtractorModule.swift 
 +            row.sorted(by: { $0.bounds.minX < $1.bounds.minX }).map(\.text).joined(separator: " ")
          }
      }
+ }
+diff --git a/node_modules/expo-text-extractor/android/src/main/java/expo/modules/textextractor/ExpoTextExtractorModule.kt b/node_modules/expo-text-extractor/android/src/main/java/expo/modules/textextractor/ExpoTextExtractorModule.kt
+--- a/node_modules/expo-text-extractor/android/src/main/java/expo/modules/textextractor/ExpoTextExtractorModule.kt
++++ b/node_modules/expo-text-extractor/android/src/main/java/expo/modules/textextractor/ExpoTextExtractorModule.kt
+@@ -2,6 +2,8 @@
+-
++
+ import android.net.Uri
+ import com.google.mlkit.vision.common.InputImage
++import com.google.mlkit.vision.label.ImageLabeling
++import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
+ import com.google.mlkit.vision.text.TextRecognition
+ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+ import expo.modules.kotlin.Promise
+@@ -17,6 +19,22 @@
+     Constants(
+       "isSupported" to true
+     )
++
++    AsyncFunction("classifyMealPhoto") { uriString: String, promise: Promise ->
++      try {
++        val context = requireNotNull(appContext.reactContext)
++        val uri = if (uriString.startsWith("content://")) Uri.parse(uriString) else Uri.fromFile(File(uriString))
++        val image = InputImage.fromFilePath(context, uri)
++        val options = ImageLabelerOptions.Builder().setConfidenceThreshold(0.15f).build()
++        val labeler = ImageLabeling.getClient(options)
++        labeler.process(image)
++          .addOnSuccessListener { labels -> promise.resolve(labels.take(25).map { it.text }) }
++          .addOnFailureListener { error -> promise.reject(CodedException("MEAL_PHOTO_ERROR", error)) }
++          .addOnCompleteListener { labeler.close() }
++      } catch (error: Exception) {
++        promise.reject(CodedException("MEAL_PHOTO_ERROR", error))
++      }
++    }
+-
++
+     AsyncFunction("extractTextFromImage") { uriString: String, promise: Promise ->
+       try {
+diff --git a/node_modules/expo-text-extractor/android/build.gradle b/node_modules/expo-text-extractor/android/build.gradle
+--- a/node_modules/expo-text-extractor/android/build.gradle
++++ b/node_modules/expo-text-extractor/android/build.gradle
+@@ -41,6 +41,7 @@
+     abortOnError false
+   }
+   dependencies {
++    implementation 'com.google.mlkit:image-labeling:17.0.9'
+     implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.1'
+   }
  }

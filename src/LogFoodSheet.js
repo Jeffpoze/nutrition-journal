@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -10,7 +10,9 @@ import { ScaleWeigh } from './ScaleWeigh';
 import { gramsIn } from './kitchenScale';
 import { filterFoods, logMeal, mealOrder, mealTotals, reuseFood } from './foods';
 import { numberOrNull } from './diary';
-import { lookupBarcode, scaleProduct } from './barcode';
+import { scaleProduct, productUnit, productValues, servingQuantity, measure } from './barcode';
+import { findPackage } from './packageLabels';
+import PackageLabelEditor from './PackageLabelEditor';
 import Scanner from './Scanner';
 import { FoodIcon } from './ItemIcons';
 import { searchGeneric, searchPackaged } from './foodSearch';
@@ -82,7 +84,7 @@ function ResultRow({ item, onPress, onWeigh }) {
     <FoodIcon name={item.name} brand={item.brand} />
     <View style={ui.grow}>
       <T weight="semibold" numberOfLines={2}>{item.name}</T>
-      <T variant="caption" numberOfLines={1}>{[item.brand, item.quantity, item.servings?.[0]?.label].filter(Boolean).join(' · ') || 'Per 100 g'}</T>
+      <T variant="caption" numberOfLines={1}>{[item.brand, item.quantity, item.servings?.[0]?.label].filter(Boolean).join(' · ') || `Per 100 ${productUnit(item)}`}</T>
     </View>
     {kcal == null ? <T variant="caption">— kcal</T>
       : <T style={styles.tabular} weight="semibold">{number(kcal)}<T variant="caption">{' kcal/100 g'}</T></T>}
@@ -105,8 +107,8 @@ function MealRow({ saved, onPress }) {
   </Press>;
 }
 
-export default function LogFoodSheet({ visible, day, initialMeal, initialMode, initialFood, editing, recents, favorites, savedMeals = [],
-  makeId, onClose, onSave, onSaveMany, onDeleteMeal }) {
+export default function LogFoodSheet({ visible, day, today, initialMeal, initialMode, initialFood, editing, recents, favorites, savedMeals = [],
+  makeId, onClose, onSave, onSaveMany, onDeleteMeal, packageSettings, onRememberPackage }) {
   const [mode, setMode] = useState('pick');
   const [meal, setMeal] = useState(initialMeal ?? 'Breakfast');
   const [query, setQuery] = useState('');
@@ -127,19 +129,22 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   const [form, setForm] = useState(blank);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [usePantry, setUsePantry] = useState(false);
   const [camera, setCamera] = useState(false);
   const [permission, askPermission] = useCameraPermissions();
   const scanned = useRef(false);
+  const pending = useRef(false);
 
   useEffect(() => {
     if (!visible) return;
     setMeal(editing?.meal ?? initialMeal ?? 'Breakfast');
+    setUsePantry(editing ? Boolean(editing.pantryUsage) : true);
     setMode(editing ? 'manual' : initialFood ? 'serving' : initialMode ?? 'pick');
     setForm(editing ? Object.fromEntries(Object.keys(blank).map((key) => [key, String(editing[key] ?? '')])) : blank);
     setWeighNow(false); setQuery(''); setFood(initialFood ?? null); setRepeatWeight(gramInput(initialFood)); setFactor(1); setCustom(''); setBarcode(''); setProduct(null); setGrams('100');
     setPortion(null); setCount(1); setPackaged({ query: '', items: [], loading: false, error: '' });
     setError('');
-  }, [visible, editing, initialMeal, initialMode, initialFood]);
+  }, [visible, editing, initialMeal, initialMode, initialFood, day, today]);
 
   const favoriteKeys = useMemo(() => new Set(favorites.map((item) => item.key)), [favorites]);
   const list = filterFoods(tab === 'favorites' ? favorites : recents, query);
@@ -186,7 +191,8 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   }
 
   async function run(task) {
-    if (busy) return;
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true);
     setError('');
     try {
@@ -194,6 +200,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     } catch (problem) {
       setError(problem.message);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -202,17 +209,20 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   const baseWeight = gramsIn(food?.amount);
   const repeatGrams = (() => { try { return numberOrNull(repeatWeight); } catch { return null; } })();
   const servingEntry = food && (baseWeight ? repeatGrams > 0 : amount > 0)
-    ? reuseFood(food, { id: 'preview', day, meal, factor: amount, weightGrams: baseWeight ? repeatGrams : undefined })
+    ? reuseFood(food, { id: 'preview', day, meal, factor: baseWeight ? 1 : amount, weightGrams: baseWeight && repeatGrams !== baseWeight ? repeatGrams : undefined })
     : null;
+
+  function applyProduct(next) {
+    setProduct(next);
+    setPortion(next.servings.length ? 0 : null);
+    setCount(1);
+    setGrams('100');
+  }
 
   function lookup(code) {
     run(async () => {
       setProduct(null);
-      const result = await lookupBarcode(code.trim());
-      setProduct(result);
-      setPortion(result.servings.length ? 0 : null);
-      setCount(1);
-      setGrams('100');
+      applyProduct(await findPackage(code, packageSettings));
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     });
   }
@@ -229,16 +239,19 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
 
   const typedGrams = (() => { try { return numberOrNull(grams); } catch { return null; } })();
   const serving = product && portion != null ? product.servings[portion] : null;
-  const gramsValue = serving ? Math.round(serving.grams * count * 10) / 10 : typedGrams;
-  const scaled = product && gramsValue > 0 ? scaleProduct(product, gramsValue) : null;
-  const portionText = serving ? `${count === 1 ? '' : factorLabel(count) + ' × '}${serving.label} (${gramsValue} g)` : `${gramsValue} g`;
+  const servingUnit = productUnit(product);
+  const quantityValue = serving ? Math.round(servingQuantity(serving) * count * 1000) / 1000 : typedGrams;
+  const scaled = product && quantityValue > 0 ? scaleProduct(product, quantityValue) : null;
+  const quantityText = measure(quantityValue, servingUnit);
+  const portionText = serving && servingUnit === 'g'
+    ? `${count === 1 ? '' : factorLabel(count) + ' × '}${serving.label} (${quantityText})` : quantityText;
 
   function save() {
     run(async () => {
       let entry;
       if (mode === 'meal') {
         if (!(amount > 0)) throw new Error('Enter a serving amount above zero.');
-        const done = await onSaveMany(logMeal(saved, { day, meal, factor: amount, makeId }), saved.name);
+        const done = await onSaveMany(logMeal(saved, { day, meal, factor: amount, makeId }), saved.name, usePantry);
         if (done) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         return;
       }
@@ -247,7 +260,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
         entry = { ...servingEntry, id: makeId() };
       } else if (mode === 'scan' || mode === 'product') {
         if (!product) throw new Error('Look up a barcode first, or enter the food manually.');
-        if (!(gramsValue > 0)) throw new Error('Enter the serving weight in grams.');
+        if (!(quantityValue > 0)) throw new Error('Enter a serving amount above zero.');
         // The entry keeps the values used now and where they came from; a later database change never rewrites it.
         entry = { id: makeId(), day, meal, name: product.name, amount: portionText, time: '', source: 'manual',
           ...(product.barcode ? { barcode: product.barcode } : {}), ...(product.reference ? { reference: product.reference } : {}),
@@ -261,15 +274,15 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
           amount: form.amount.trim(), time: editing?.time ?? '', source: 'manual' };
         delete entry.hidden;
       }
-      const stored = await onSave(entry, { editing: Boolean(editing) });
+      const stored = await onSave(entry, { editing: Boolean(editing), usePantry });
       if (stored) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     });
   }
 
-  const title = editing ? 'Edit food' : mode === 'scan' ? 'Scan barcode' : mode === 'manual' ? 'Add food manually'
+  const title = mode === 'label' ? 'Package label' : editing ? 'Edit food' : mode === 'scan' ? 'Scan barcode' : mode === 'manual' ? 'Add food manually'
     : mode === 'serving' || mode === 'product' ? 'Choose serving' : mode === 'meal' ? 'Log saved meal' : 'Log food';
-  const canSave = mode !== 'pick' && !(mode === 'scan' && !product) && !(mode === 'serving' && !servingEntry);
-  const back = !editing && mode !== 'pick'
+  const canSave = mode !== 'label' && mode !== 'pick' && !(mode === 'scan' && !product) && !(mode === 'serving' && !servingEntry);
+  const back = !editing && mode !== 'label' && mode !== 'pick'
     ? <Button kind="ghost" icon="chevron-back" onPress={() => { setMode('pick'); setError(''); setProduct(null); }}>Back</Button> : null;
 
   // Shared by barcode results and search results: name, source, serving choice and what will be saved.
@@ -284,22 +297,23 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={styles.chipScroller}>
       {product.servings?.map((option, index) => <Chip key={option.label} selected={portion === index}
         onPress={() => { setPortion(index); setCount(1); }}>{option.label}</Chip>)}
-      <Chip selected={portion == null} onPress={() => setPortion(null)}>Grams</Chip>
+      <Chip selected={portion == null} onPress={() => setPortion(null)}>{servingUnit === 'g' ? 'Grams' : servingUnit === 'mL' ? 'Millilitres' : 'Custom servings'}</Chip>
     </ScrollView>
     {serving ? <Row>
       {factors.map((value) => <Chip key={value} selected={count === value} label={`${value} servings`}
         onPress={() => setCount(value)}>{factorLabel(value)}</Chip>)}
-    </Row> : <Field label="Weight (g)" value={grams} onChangeText={setGrams} keyboardType="decimal-pad" />}
-    <ScaleWeigh key={product.key} autoStart={weighNow} onUse={(weighed) => { setPortion(null); setGrams(String(weighed)); }} />
-    {gramsValue > 0 ? <T variant="caption">Logs {portionText}</T> : null}
+    </Row> : <Field label={servingUnit === 'g' ? 'Weight (g)' : servingUnit === 'mL' ? 'Volume (mL)' : 'Servings'} value={grams} onChangeText={setGrams} keyboardType="decimal-pad" />}
+    {servingUnit === 'g' ? <ScaleWeigh key={product.key} autoStart={weighNow} onUse={(weighed) => { setPortion(null); setGrams(String(weighed)); }} /> : null}
+    {quantityValue > 0 ? <T variant="caption">Logs {portionText}</T> : null}
     {scaled ? <Preview values={scaled} /> : null}
     {product.kcalFromKj ? <Notice icon="swap-horizontal">Calories converted from kilojoules on the label.</Notice> : null}
-    {Object.keys(labels).some((key) => product.per100g[key] === undefined)
-      ? <Notice>Not listed: {Object.keys(labels).filter((key) => product.per100g[key] === undefined)
+    {Object.keys(labels).some((key) => productValues(product)[key] === undefined)
+      ? <Notice>Not listed: {Object.keys(labels).filter((key) => productValues(product)[key] === undefined)
         .map((key) => labels[key].toLowerCase()).join(', ')}. They will be saved as unknown.</Notice> : null}
     <T variant="caption">{product.origin === 'cnf' ? 'Canadian Nutrient File, Health Canada · values per 100 g'
       : product.origin === 'usda' ? 'USDA FoodData Central · values per 100 g'
-        : 'Open Food Facts · values per 100 g · check them against the label'}</T>
+        : product.origin === 'label' ? 'From your confirmed package label'
+          : `Open Food Facts · values per 100 ${servingUnit} · check them against the label`}</T>
   </> : null;
 
   return <Sheet visible={visible} onClose={onClose} title={title}
@@ -320,6 +334,14 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       style={styles.chipScroller} accessibilityRole="radiogroup" accessibilityLabel="Meal">
       {meals.map((value) => <Chip key={value} selected={value === meal} onPress={() => setMeal(value)}>{value}</Chip>)}
     </ScrollView>
+
+    {canSave && !editing?.pantryHandledByRecipe ? <Row>
+      <View style={ui.grow}>
+        <T weight="semibold">Use pantry stock</T>
+        <T variant="caption">Deducts a matching food and amount from your inventory.</T>
+      </View>
+      <Switch accessibilityLabel="Use pantry stock" value={usePantry} onValueChange={setUsePantry} disabled={busy} />
+    </Row> : null}
 
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
 
@@ -410,6 +432,17 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
         <Preview values={Object.fromEntries(Object.entries(mealTotals({ items: logMeal(saved, { day, meal, factor: amount, makeId: () => 'p' }) }))
           .map(([key, total]) => [key, total.missing ? null : total.value]))} />
       </> : <Notice tone={colors.danger}>Enter an amount above zero.</Notice>}
+      {Array.isArray(saved.recipe?.steps) ? <Card>
+        <T weight="semibold">Recipe directions</T>
+        {saved.recipe.servings > 1 ? <View>
+          <T variant="caption">Original batch · {saved.recipe.servings} servings</T>
+          {Array.isArray(saved.recipe.batch) ? saved.items.map((item, index) =>
+            <T key={index} variant="caption">{saved.recipe.batch[index]} g · {item.name}</T>) : null}
+        </View> : null}
+        {saved.recipe.steps.filter((step) => typeof step === 'string').map((step, index) => (
+          <T key={index}>{index + 1}. {step}</T>
+        ))}
+      </Card> : null}
       <Button kind="ghost" icon="trash-outline" onPress={() => onDeleteMeal(saved)}>Delete this saved meal</Button>
     </>}
 
@@ -444,10 +477,21 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       </Row>
       {busy && !product ? <T variant="caption">Looking up the product…</T> : null}
       {productPortion}
+      <Button icon="document-text-outline" disabled={busy} onPress={() => { setError(''); setMode('label'); }}>
+        {product ? 'Review package label' : 'Scan label instead'}
+      </Button>
       {error && !product ? <Button icon="create-outline" onPress={() => { setForm({ ...blank }); setMode('manual'); setError(''); }}>
         Enter it manually
       </Button> : null}
     </>}
+
+    {mode === 'label' && <PackageLabelEditor barcode={barcode} product={product}
+      onCancel={() => setMode('scan')} onConfirm={async (next) => {
+        await onRememberPackage(next);
+        applyProduct(next);
+        setBarcode(next.barcode ?? '');
+        setMode('scan');
+      }} />}
 
     {mode === 'manual' && <>
       <Field label="Food name" value={form.name} onChangeText={(name) => setForm((previous) => ({ ...previous, name }))} autoCapitalize="sentences" />

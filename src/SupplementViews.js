@@ -4,8 +4,10 @@ import { useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import { Sheet } from './components';
 import Scanner from './Scanner';
+import LabelPhoto from './LabelPhoto';
+import { confirmedSupplementRows, readSupplementRows } from './packageLabels';
 import { findSupplementLabel, lookupSupplementBarcode, lookupSupplementNpn, normalizeBarcode } from './supplementLookup';
-import { dailySupplementIngredients, ingredientAmounts, supplementAmount, supplementEntry, supplementUnits } from './supplements';
+import { dailySupplementIngredients, ingredientAmounts, supplementAmount, supplementEntry, supplementServing, supplementUnits } from './supplements';
 import { longDay, shortDay } from './format';
 import { colors, space } from './theme';
 import { Button, Card, Chip, Field, Notice, Press, Row, T, styles as ui } from './ui';
@@ -40,10 +42,15 @@ export function SupplementCard({ entries, onAdd, onOpen, history = false }) {
 export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove, onClose }) {
   const [name, setName] = useState(editing?.name ?? '');
   const [strength, setStrength] = useState(String(editing?.strength ?? ''));
-  const [servings, setServings] = useState(String(editing?.servings ?? 1));
+  const [servings, setServings] = useState(String(editing ? editing.servings * (supplementServing(editing.labelServing)?.count ?? 1) : 1));
   const [unit, setUnit] = useState(editing?.unit ?? 'IU');
   const [barcode, setBarcode] = useState(editing?.barcode ?? '');
   const [npn, setNpn] = useState(editing?.npn ?? '');
+  const [labelRows, setLabelRows] = useState(() => (editing?.ingredients ?? [])
+    .map(({ name: ingredient, strength: quantity, unit: measure }) => `${ingredient} | ${quantity} ${measure}`).join('\n'));
+  const [labelServing, setLabelServing] = useState(editing?.labelServing ?? '');
+  const [showLabel, setShowLabel] = useState(Boolean(editing?.ingredients?.length));
+  const [readingLabel, setReadingLabel] = useState(false);
   const [showNpn, setShowNpn] = useState(Boolean(editing?.npn));
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -52,6 +59,7 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
   const [permission, ask] = useCameraPermissions();
   const pending = useRef(false);
   const request = useRef(0);
+  const basis = showLabel ? supplementServing(labelServing) : null;
   const ingredients = findSupplementLabel({ barcode, npn })?.ingredients;
 
   function applyLabel(entry) {
@@ -62,6 +70,10 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
     setUnit(entry.unit ?? 'IU');
     setBarcode(entry.barcode ?? '');
     setNpn(entry.npn ?? '');
+    setLabelRows((entry.ingredients ?? []).map((item) => `${item.name} | ${item.strength} ${item.unit}`).join('\n'));
+    setLabelServing(entry.labelServing ?? '');
+    setServings(String(supplementServing(entry.labelServing)?.count ?? 1));
+    setShowLabel(Boolean(entry.ingredients?.length));
     setNote('Check the saved strength against your bottle.');
   }
 
@@ -84,6 +96,10 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
     const attempt = ++request.current;
     setName('');
     setStrength('');
+    setLabelRows('');
+    setLabelServing('');
+    setServings('1');
+    setShowLabel(false);
     setBusy(true);
     try {
       const product = licence ? await lookupSupplementNpn(code) : await lookupSupplementBarcode(code);
@@ -114,7 +130,9 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
     setBusy(true);
     setError('');
     try {
-      const entry = supplementEntry({ name, strength, unit, servings, barcode: barcode.trim(), npn: npn.trim() },
+      const amounts = confirmedSupplementRows(labelRows);
+      const entry = supplementEntry({ name, strength: amounts.length ? '' : strength, unit, servings: amounts.length && basis ? Number(servings.trim().replace(',', '.')) / basis.count : servings, barcode: barcode.trim(), npn: npn.trim(),
+        ingredients: amounts, labelServing },
         { id: editing?.id ?? makeId(), day, time: editing?.time });
       await onSave(entry, Boolean(editing));
     } catch (problem) {
@@ -131,7 +149,7 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
       onScan={(code) => { setCamera(false); lookup(code); }} /> : null}
     footer={<Row>
       {editing ? <Button kind="danger" icon="trash-outline" label="Remove supplement" disabled={busy} onPress={() => onRemove(editing)} /> : null}
-      <Button style={ui.grow} kind="primary" onPress={save} disabled={busy || !name.trim()}>Save supplement</Button>
+      <Button style={ui.grow} kind="primary" onPress={save} disabled={busy || readingLabel || !name.trim()}>Save supplement</Button>
     </Row>}>
     {!editing && recent.length ? <View style={styles.wrap}>
       {recent.slice(0, 4).map((entry) => <Chip key={entry.id} onPress={() => applyLabel(entry)}>{entry.name}</Chip>)}
@@ -148,13 +166,28 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
     </Row> : <Button kind="ghost" onPress={() => setShowNpn(true)}>Look up an NPN</Button>}
     {note ? <T variant="caption">{note}</T> : null}
     <Field label="Supplement name" value={name} onChangeText={setName} />
-    {ingredients ? <T variant="caption">Per gummy · {ingredientAmounts(ingredients)}</T> : null}
-    <Field label={ingredients ? `${ingredients[0].name} strength per gummy (optional)` : 'Strength per serving (optional)'}
-      value={strength} onChangeText={setStrength} keyboardType="decimal-pad" />
-    <View style={styles.wrap}>
-      {supplementUnits.map((item) => <Chip key={item} selected={item === unit} onPress={() => setUnit(item)}>{item}</Chip>)}
-    </View>
-    <Field label={ingredients ? 'Gummies taken' : 'Servings taken'} value={servings}
+    {showLabel ? <>
+      <T variant="caption">Confirm each medicinal ingredient and the serving it applies to.</T>
+      <LabelPhoto title="Photograph supplement label" disabled={busy} onBusy={setReadingLabel} onResult={(lines) => {
+        const text = readSupplementRows(lines);
+        setLabelRows(text);
+        setNote(text ? 'Check every ingredient, amount and unit against the bottle.' : 'No amounts could be read. Enter them below.');
+      }} />
+      <Field label="Serving on the label" value={labelServing} placeholder="e.g. 2 capsules" maxLength={70} onChangeText={setLabelServing} />
+      <Field label="Ingredients per serving" value={labelRows} onChangeText={setLabelRows} multiline
+        placeholder="Zinc | 10 mg" maxLength={2200} helper="One ingredient and amount per line." />
+      <Button kind="ghost" disabled={readingLabel} onPress={() => { setShowLabel(false); setLabelRows(''); setLabelServing(''); }}>Use single strength</Button>
+    </> : <>
+      <Button icon="document-text-outline" disabled={busy} onPress={() => setShowLabel(true)}>Scan supplement label</Button>
+      {ingredients ? <T variant="caption">Per gummy · {ingredientAmounts(ingredients)}</T> : null}
+      <Field label={ingredients ? `${ingredients[0].name} strength per gummy (optional)` : 'Strength per serving (optional)'}
+        value={strength} onChangeText={setStrength} keyboardType="decimal-pad" />
+      <View style={styles.wrap}>
+        {supplementUnits.map((item) => <Chip key={item} selected={item === unit} onPress={() => setUnit(item)}>{item}</Chip>)}
+      </View>
+    </>}
+    <Field label={basis ? basis.plural[0].toUpperCase() + basis.plural.slice(1) + ' taken' : !showLabel && ingredients ? 'Gummies taken' : 'Servings taken'} value={servings}
+      helper={showLabel && labelServing.trim() ? `One serving = ${labelServing.trim()}` : undefined}
       onChangeText={setServings} keyboardType="decimal-pad" selectTextOnFocus />
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
 

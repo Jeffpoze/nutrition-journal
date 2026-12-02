@@ -1,6 +1,6 @@
 const { validDay, nutrients } = require('./diary');
 const { sameScan } = require('./scans');
-const { isSupplement, supplementUnits } = require('./supplements');
+const { isSupplement, supplementUnits, validSupplementIngredients } = require('./supplements');
 
 // 1: entries (v0.2.0). 2: favorites and settings. 3: workouts, doses and Apple Health samples (v0.3.0).
 // Drinks and day notes (v0.4.0) are optional lists, so format 3 still describes them.
@@ -12,7 +12,7 @@ const sources = new Set(['manual', 'cronometer', 'summary']);
 const text = (value) => value === undefined || typeof value === 'string';
 
 function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date().toISOString(), favorites = [], settings = {},
-  workouts = [], doses = [], health = [], meals = [], drinks = [], notes = [], scans = [] }) {
+  workouts = [], doses = [], health = [], meals = [], drinks = [], notes = [], scans = [], pantry = [], pantryMoves = [], shopping = [], mealPlans = [] }) {
   return JSON.stringify({
     app: 'nutrition-journal',
     format: FORMAT,
@@ -30,6 +30,10 @@ function buildBackup(entries, { appVersion, schemaVersion, exportedAt = new Date
     drinks,
     notes,
     scans,
+    pantry,
+    pantryMoves,
+    shopping,
+    mealPlans,
   });
 }
 
@@ -40,6 +44,7 @@ function validEntry(entry) {
     && typeof entry.name === 'string' && entry.name.trim().length > 0
     && sources.has(entry.source)
     && (!isSupplement(entry) || (entry.source === 'manual' && Number.isFinite(entry.servings) && entry.servings > 0
+      && (entry.ingredients == null || validSupplementIngredients(entry.ingredients, entry.servings))
       && (entry.strength == null || (typeof entry.strength === 'number' && entry.strength > 0
         && Number.isFinite(entry.strength * entry.servings) && supplementUnits.includes(entry.unit)))))
     && text(entry.meal) && text(entry.amount) && text(entry.time)
@@ -66,13 +71,14 @@ function readBackup(source) {
   }
   const settings = data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings) ? data.settings : {};
   const list = (name) => (Array.isArray(data[name]) ? data[name] : []);
-  for (const name of ['workouts', 'doses', 'health', 'meals', 'drinks', 'notes', 'scans']) {
+  for (const name of ['workouts', 'doses', 'health', 'meals', 'drinks', 'notes', 'scans', 'pantry', 'pantryMoves', 'shopping', 'mealPlans']) {
     if (list(name).some((item) => !item || typeof item.id !== 'string' || typeof item.day !== 'string')) {
       throw new Error(`This backup has unreadable ${name}. Nothing was restored.`);
     }
   }
   return { ...data, favorites, settings, workouts: list('workouts'), doses: list('doses'), health: list('health'), meals: list('meals'),
-    drinks: list('drinks'), notes: list('notes'), scans: list('scans') };
+    drinks: list('drinks'), notes: list('notes'), scans: list('scans'), pantry: list('pantry'), pantryMoves: list('pantryMoves'),
+    shopping: list('shopping'), mealPlans: list('mealPlans') };
 }
 
 // Restore merges into the diary and never deletes anything local:
@@ -116,12 +122,16 @@ function restorePlan(backup, existing) {
 }
 
 // Favorites missing here are added. Settings fill in only what this phone hasn't set.
-function restoreExtras(backup, { favorites, settings, workouts = [], doses = [], meals = [], drinks = [], notes = [], scans = [] }) {
+function restoreExtras(backup, { favorites, settings, workouts = [], doses = [], meals = [], drinks = [], notes = [], scans = [], pantry = [], pantryMoves = [], shopping = [], mealPlans = [] }) {
   const known = new Set(favorites.map((food) => food.key));
   const ids = (items) => new Set(items.map((item) => item.id));
   const workoutIds = ids(workouts);
   const doseIds = ids(doses);
   const seenScans = [...scans];
+  const pantryIds = ids(pantry);
+  const movementIds = ids(pantryMoves);
+  const shoppingIds = ids(shopping);
+  const planIds = ids(mealPlans);
   return {
     favorites: backup.favorites.filter((food) => !known.has(food.key)),
     // Workouts and doses already here keep this phone's version. Health samples are copies of Apple Health, so they are refreshed.
@@ -135,6 +145,10 @@ function restoreExtras(backup, { favorites, settings, workouts = [], doses = [],
       return true;
     }),
     notes: (backup.notes ?? []).filter((item) => !ids(notes).has(item.id)),
+    pantry: (backup.pantry ?? []).filter((item) => !pantryIds.has(item.id)),
+    pantryMoves: (backup.pantryMoves ?? []).filter((item) => !movementIds.has(item.id)),
+    shopping: (backup.shopping ?? []).filter((item) => !shoppingIds.has(item.id)),
+    mealPlans: (backup.mealPlans ?? []).filter((item) => !planIds.has(item.id)),
     health: backup.health,
     settings: Object.fromEntries(Object.entries(backup.settings).filter(([key]) => !(key in settings))),
   };

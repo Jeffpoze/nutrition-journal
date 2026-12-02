@@ -72,7 +72,9 @@ function scaleAmount(amount, factor) {
   const match = text.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
   if (match) {
     const value = round1(Number(match[1].replace(',', '.')) * factor);
-    return (value + (match[2] ? ' ' + match[2] : '')).trim();
+    const label = match[2].replace(/\((\d+(?:[.,]\d+)?)\s*(g|kg|lbs?|oz|ml)\)$/i,
+      (_, quantity, unit) => `(${round1(Number(quantity.replace(',', '.')) * factor)} ${unit})`);
+    return (value + (label ? ' ' + label : '')).trim();
   }
   return factor + ' × ' + (text || 'serving');
 }
