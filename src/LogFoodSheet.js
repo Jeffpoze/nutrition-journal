@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -107,7 +107,7 @@ function MealRow({ saved, onPress }) {
   </Press>;
 }
 
-export default function LogFoodSheet({ visible, day, initialMeal, initialMode, initialFood, editing, recents, favorites, savedMeals = [],
+export default function LogFoodSheet({ visible, day, today, initialMeal, initialMode, initialFood, editing, recents, favorites, savedMeals = [],
   makeId, onClose, onSave, onSaveMany, onDeleteMeal, packageSettings, onRememberPackage }) {
   const [mode, setMode] = useState('pick');
   const [meal, setMeal] = useState(initialMeal ?? 'Breakfast');
@@ -129,19 +129,22 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   const [form, setForm] = useState(blank);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [usePantry, setUsePantry] = useState(false);
   const [camera, setCamera] = useState(false);
   const [permission, askPermission] = useCameraPermissions();
   const scanned = useRef(false);
+  const pending = useRef(false);
 
   useEffect(() => {
     if (!visible) return;
     setMeal(editing?.meal ?? initialMeal ?? 'Breakfast');
+    setUsePantry(editing ? Boolean(editing.pantryUsage) : true);
     setMode(editing ? 'manual' : initialFood ? 'serving' : initialMode ?? 'pick');
     setForm(editing ? Object.fromEntries(Object.keys(blank).map((key) => [key, String(editing[key] ?? '')])) : blank);
     setWeighNow(false); setQuery(''); setFood(initialFood ?? null); setRepeatWeight(gramInput(initialFood)); setFactor(1); setCustom(''); setBarcode(''); setProduct(null); setGrams('100');
     setPortion(null); setCount(1); setPackaged({ query: '', items: [], loading: false, error: '' });
     setError('');
-  }, [visible, editing, initialMeal, initialMode, initialFood]);
+  }, [visible, editing, initialMeal, initialMode, initialFood, day, today]);
 
   const favoriteKeys = useMemo(() => new Set(favorites.map((item) => item.key)), [favorites]);
   const list = filterFoods(tab === 'favorites' ? favorites : recents, query);
@@ -188,7 +191,8 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   }
 
   async function run(task) {
-    if (busy) return;
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true);
     setError('');
     try {
@@ -196,6 +200,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
     } catch (problem) {
       setError(problem.message);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -204,7 +209,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
   const baseWeight = gramsIn(food?.amount);
   const repeatGrams = (() => { try { return numberOrNull(repeatWeight); } catch { return null; } })();
   const servingEntry = food && (baseWeight ? repeatGrams > 0 : amount > 0)
-    ? reuseFood(food, { id: 'preview', day, meal, factor: amount, weightGrams: baseWeight ? repeatGrams : undefined })
+    ? reuseFood(food, { id: 'preview', day, meal, factor: baseWeight ? 1 : amount, weightGrams: baseWeight && repeatGrams !== baseWeight ? repeatGrams : undefined })
     : null;
 
   function applyProduct(next) {
@@ -246,7 +251,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       let entry;
       if (mode === 'meal') {
         if (!(amount > 0)) throw new Error('Enter a serving amount above zero.');
-        const done = await onSaveMany(logMeal(saved, { day, meal, factor: amount, makeId }), saved.name);
+        const done = await onSaveMany(logMeal(saved, { day, meal, factor: amount, makeId }), saved.name, usePantry);
         if (done) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         return;
       }
@@ -269,7 +274,7 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
           amount: form.amount.trim(), time: editing?.time ?? '', source: 'manual' };
         delete entry.hidden;
       }
-      const stored = await onSave(entry, { editing: Boolean(editing) });
+      const stored = await onSave(entry, { editing: Boolean(editing), usePantry });
       if (stored) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     });
   }
@@ -329,6 +334,14 @@ export default function LogFoodSheet({ visible, day, initialMeal, initialMode, i
       style={styles.chipScroller} accessibilityRole="radiogroup" accessibilityLabel="Meal">
       {meals.map((value) => <Chip key={value} selected={value === meal} onPress={() => setMeal(value)}>{value}</Chip>)}
     </ScrollView>
+
+    {canSave && !editing?.pantryHandledByRecipe ? <Row>
+      <View style={ui.grow}>
+        <T weight="semibold">Use pantry stock</T>
+        <T variant="caption">Deducts a matching food and amount from your inventory.</T>
+      </View>
+      <Switch accessibilityLabel="Use pantry stock" value={usePantry} onValueChange={setUsePantry} disabled={busy} />
+    </Row> : null}
 
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
 

@@ -22,7 +22,7 @@ import { ImportReview, RemindersCard, SettingsScreen } from './SettingsScreen';
 import LogFoodSheet from './LogFoodSheet';
 import RecipeSheet from './RecipeSheet';
 import PantrySheet, { PantryCard } from './PantrySheet';
-import { pantryStocks, stockForBarcode, validateMovements } from './pantry';
+import { diaryPantryUsage, pantryStocks, stockForBarcode, validateMovements } from './pantry';
 import { makePlan, shoppingKey, shoppingList, stores } from './shopping';
 import ProductCompare from './ProductCompare';
 import SavedProducts from './SavedProducts';
@@ -178,7 +178,7 @@ function Journal() {
       storage.readRecords(db, 'doses'), storage.readRecords(db, 'meals'), storage.readRecords(db, 'drinks'), storage.readRecords(db, 'notes'),
       storage.readRecords(db, 'scans'), storage.readRecords(db, 'pantry'), storage.readRecords(db, 'pantryMoves'),
       storage.readRecords(db, 'shopping'), storage.readRecords(db, 'mealPlans')]);
-    setStocks(pantryStocks(pantry, movements));
+    setStocks(pantryStocks(pantry, movements, all));
     setPantryMoves(movements);
     setShopping(shoppingRows);
     setMealPlans(plannedMeals);
@@ -645,21 +645,58 @@ function Journal() {
     ], { cancelable: true, onDismiss: () => resolve(false) }));
   }
 
+  function similarDiaryEntry(current, entry) {
+    const barcode = packageKey(entry.barcode);
+    return current.some((item) => !item.hidden && item.id !== entry.id &&
+      (overlaps(item, entry) || (barcode && packageKey(item.barcode) === barcode && overlaps(item, { ...entry, name: item.name }))));
+  }
+
   // Foods logged for today get the time they were logged, for the eating window. Imported and edited times stay.
   const stampTime = (entry) => (entry.day === localDay(new Date()) && !entry.time
     ? { ...entry, time: new Date().toTimeString().slice(0, 5) } : entry);
 
-  async function saveEntry(original, { editing }) {
+  async function attachPantryUsage(transaction, items, enabled) {
+    if (!enabled) return items.map((item) => ({ ...item, pantryUsage: null }));
+    const [pantry, movements, diary] = await Promise.all([
+      storage.readRecords(transaction, 'pantry'), storage.readRecords(transaction, 'pantryMoves'), storage.readEntries(transaction),
+    ]);
+    const replacing = new Set(items.map((item) => item.id));
+    const unchanged = diary.filter((entry) => !replacing.has(entry.id));
+    const previousById = new Map(diary.map((entry) => [entry.id, entry.pantryUsage]));
+    const updated = [];
+    for (const item of items) {
+      const previous = previousById.get(item.id);
+      const stock = pantryStocks(pantry, movements, [...unchanged, ...updated]);
+      const usage = diaryPantryUsage(item, stock, previous);
+      if (!usage && previous) {
+        throw new Error('Enter an amount that matches the pantry item, or turn off Use pantry stock to unlink this entry.');
+      }
+      const previousQuantity = previous?.pantryId === usage?.pantryId ? previous?.quantity ?? 0 : 0;
+      if (usage && usage.quantity > previousQuantity) {
+        validateMovements(stock, [{ pantryId: usage.pantryId, delta: -usage.quantity }]);
+      }
+      updated.push({ ...item, pantryUsage: usage });
+    }
+    return updated;
+  }
+
+  async function saveEntry(original, { editing, usePantry }) {
     const entry = editing ? original : stampTime(original);
     const current = (await storage.readEntries(db, entry.day)).filter((item) => !item.hidden && item.id !== entry.id);
     if (current.some((item) => item.source === 'summary')) {
       throw new Error('This date uses a Cronometer daily total. Remove it before logging foods.');
     }
-    if (!editing && current.some((item) => overlaps(item, entry)) && !(await confirmSimilar(entry.name))) return false;
-    await storage.putEntry(db, entry);
-    await reload();
+    if (!editing && similarDiaryEntry(current, entry) && !(await confirmSimilar(entry.name))) return false;
+    let saved;
+    await db.withExclusiveTransactionAsync(async (transaction) => {
+      [saved] = await attachPantryUsage(transaction, [entry], usePantry);
+      await storage.putEntry(transaction, saved);
+    });
     setLog(null);
-    setToast({ message: editing ? 'Changes saved' : `Saved ${entry.name} to ${entry.meal}${entry.day === today ? '' : ' · ' + shortDay(entry.day)}` });
+    setOpen(null);
+    await reload();
+    const pantryNote = saved.pantryUsage ? ' · pantry updated' : usePantry && editing ? ' · no matching pantry amount' : '';
+    setToast({ message: (editing ? 'Changes saved' : `Saved ${entry.name} to ${entry.meal}${entry.day === today ? '' : ' · ' + shortDay(entry.day)}`) + pantryNote });
     return true;
   }
 
@@ -758,8 +795,14 @@ function Journal() {
     await saveMany([], '', [{ pantryId, delta, unit, shoppingAlias }]);
   }
 
-  async function saveMany(logged, name, withdrawals = []) {
-    const items = logged.map(stampTime);
+  async function saveMany(logged, name, withdrawals = [], usePantry = false) {
+    const items = logged.map(stampTime).map((item) => withdrawals.length ? { ...item, pantryHandledByRecipe: true } : item);
+    if (items.length) {
+      const current = await storage.readEntries(db, items[0].day);
+      const similar = items.find((item) => similarDiaryEntry(current, item));
+      if (similar && !(await confirmSimilar(similar.name))) return false;
+    }
+    let pantryUpdated = withdrawals.length > 0;
     const moves = withdrawals.map((move) => ({ ...move, id: randomUUID(), day: today }));
     await db.withExclusiveTransactionAsync(async (transaction) => {
       if (items.length) {
@@ -769,10 +812,10 @@ function Journal() {
         }
       }
       if (moves.length) {
-        const [pantry, history] = await Promise.all([
-          storage.readRecords(transaction, 'pantry'), storage.readRecords(transaction, 'pantryMoves'),
+        const [pantry, history, diary] = await Promise.all([
+          storage.readRecords(transaction, 'pantry'), storage.readRecords(transaction, 'pantryMoves'), storage.readEntries(transaction),
         ]);
-        validateMovements(pantryStocks(pantry, history), moves);
+        validateMovements(pantryStocks(pantry, history, diary), moves);
         for (const { shoppingAlias, ...move } of moves) {
           if (move.delta <= 0) {
             await storage.putRecord(transaction, 'pantryMoves', move);
@@ -784,12 +827,14 @@ function Journal() {
           await storage.putRecord(transaction, 'pantryMoves', { ...move, at: Date.now(), purchase: purchaseDetails(item) });
         }
       }
-      for (const item of items) await storage.putEntry(transaction, item);
+      const savedItems = usePantry && !moves.length ? await attachPantryUsage(transaction, items, true) : items;
+      pantryUpdated ||= savedItems.some((item) => item.pantryUsage);
+      for (const item of savedItems) await storage.putEntry(transaction, item);
     });
     await reload();
     if (items.length) setLog(null);
     const message = items.length
-      ? moves.length ? `Logged ${name} · pantry updated` : `Logged ${name} · ${plural(items.length, 'food')}`
+      ? pantryUpdated ? `Logged ${name} · pantry updated` : `Logged ${name} · ${plural(items.length, 'food')}`
       : 'Pantry updated';
     setToast({ message, action: 'Undo', onAction: async () => {
       await db.withExclusiveTransactionAsync(async (transaction) => {
@@ -1151,20 +1196,19 @@ function Journal() {
     {recipeOpen ? <RecipeSheet key={today} day={today} initialMeal={defaultMeal()} recents={[...recents, ...favorites]}
       totals={todayTotals} goals={goals} summary={onDay(today).some((entry) => entry.source === 'summary')}
       stocks={stocks} packageSettings={settings} onRememberPackage={rememberPackage} makeId={randomUUID} onSave={saveRecipe} onLog={async (items, name, moves) => {
-        await saveMany(items, name, moves);
-        setRecipeOpen(false);
+        if (await saveMany(items, name, moves, !moves.length)) setRecipeOpen(false);
       }} onClose={() => setRecipeOpen(false)} /> : null}
     {compareOpen ? <ProductCompare settings={settings} totals={todayTotals} goals={goals} onRemember={rememberPackage}
       onClose={() => setCompareOpen(false)} /> : null}
     {photoDay ? <MealPhotoSheet key={photoDay} day={photoDay} initialMeal={defaultMeal()} makeId={randomUUID}
       recents={[...recents, ...favorites]} onClose={() => setPhotoDay(null)} onLog={async (items) => {
-        await saveMany(items, 'meal photo');
-        setPhotoDay(null);
+        if (await saveMany(items, 'meal photo', [], true)) setPhotoDay(null);
       }} /> : null}
     <QuickActions visible={adding} onClose={() => setAdding(false)} actions={quickActions} />
     <LogFoodSheet visible={Boolean(log)} day={log?.day ?? today} initialMeal={log?.meal} initialMode={log?.mode}
-      initialFood={log?.food} editing={log?.editing} recents={recents} favorites={favorites} savedMeals={meals} makeId={randomUUID}
-      packageSettings={settings} onRememberPackage={rememberPackage} onClose={() => setLog(null)} onSave={saveEntry} onSaveMany={saveMany} onDeleteMeal={deleteMeal} />
+      initialFood={log?.food} editing={log?.editing} today={today} recents={recents} favorites={favorites} savedMeals={meals} makeId={randomUUID}
+      packageSettings={settings} onRememberPackage={rememberPackage} onClose={() => setLog(null)} onSave={saveEntry}
+      onSaveMany={(items, name, usePantry) => saveMany(items, name, [], usePantry)} onDeleteMeal={deleteMeal} />
     <PairingSheet code={pairCode} onClose={() => setPairCode(null)} />
     <JoinSheet visible={joining} onClose={() => setJoining(false)} onJoin={joinSync} />
     <MealBuilder group={building} onClose={() => setBuilding(null)} onSave={saveMeal} />

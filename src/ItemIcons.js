@@ -4,6 +4,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Svg, { Ellipse, Path, Rect } from 'react-native-svg';
 import { colors } from './theme';
 
+const monsterVarietyPackPhoto = require('../assets/monster-ultra-variety-pack.png');
+
 const foods = [
   [/\b(broccoli|brocoli)\b/, '🥦'],
   [/\b(rice|riz|basmati)\b/, '🍚'],
@@ -57,12 +59,12 @@ function ProteinBar({ barebells }) {
   </Svg>;
 }
 
-function FoodBadge({ photoUrl, size, children }) {
+function FoodBadge({ photo, size, children }) {
   const [status, setStatus] = useState('loading');
   return <View style={[styles.badge, { width: size, height: size }]} accessibilityElementsHidden
     importantForAccessibility="no-hide-descendants">
     {status !== 'ready' ? children : null}
-    {photoUrl && status !== 'failed' ? <Image source={{ uri: photoUrl }} resizeMode="contain" fadeDuration={0}
+    {photo && status !== 'failed' ? <Image source={photo} resizeMode="contain" fadeDuration={0}
       style={[styles.photo, status !== 'ready' && styles.hidden]} onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} /> : null}
   </View>;
 }
@@ -73,7 +75,9 @@ export function FoodIcon({ name, brand, photoUrl, size = 32 }) {
   const barebells = /\bbarebells\b/.test(words);
   const proteinBar = barebells || /\b(protein bars?|barres? proteinees?)\b/.test(words);
   const symbol = foods.find(([pattern]) => pattern.test(words))?.[1];
-  return <FoodBadge key={photoUrl} photoUrl={photoUrl} size={size}>
+  const bundledPhoto = /^monster energy ultra variety pack$/i.test(name?.trim()) ? monsterVarietyPackPhoto : null;
+  const photo = photoUrl ? { uri: photoUrl } : bundledPhoto;
+  return <FoodBadge key={photoUrl ?? bundledPhoto} photo={photo} size={size}>
     {monster ? <MonsterCan light={/\b(ultra|white|blanc)\b/.test(words)} />
       : proteinBar ? <ProteinBar barebells={barebells} />
       : symbol ? <Text style={styles.emoji} allowFontScaling={false}>{symbol}</Text>
