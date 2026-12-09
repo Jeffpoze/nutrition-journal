@@ -9,6 +9,7 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "bundleIdentifier": "com.jeffpoze.nutritionjournal",
+      "deploymentTarget": "17.2",
       "supportsTablet": true,
       "infoPlist": {
         "CFBundleDisplayName": "NutriJournal"
@@ -49,6 +50,7 @@
         "expo-build-properties",
         {
           "android": {
+            "minSdkVersion": 29,
             "extraProguardRules": "# WorkManager (background sync) creates its Room database by reflection; keep the generated classes.\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.** { *; }\n-keep class androidx.work.** { *; }"
           }
         }
@@ -73,9 +75,10 @@
         {
           "isBackgroundEnabled": false,
           "neverForLocation": true,
-          "bluetoothAlwaysPermission": "Allow NutriJournal to read your Arboleaf scales over Bluetooth."
+          "bluetoothAlwaysPermission": "Allow NutriJournal to read your Arboleaf scales and show today's numbers on your Meta glasses over Bluetooth."
         }
-      ]
+      ],
+      "./modules/glasses-hud/app.plugin.js"
     ],
     "extra": {
       "syncUrl": "https://nutrition-journal-sync.jeffpoze.workers.dev"

@@ -1,0 +1,21 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.glasseshud'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.glasseshud"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+dependencies {
+  // Meta Wearables Device Access Toolkit, from Maven Central.
+  implementation 'com.meta.wearable:mwdat-core:1.1.0'
+  implementation 'com.meta.wearable:mwdat-display:1.1.0'
+}

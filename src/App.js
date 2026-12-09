@@ -50,6 +50,8 @@ import { weekSummary } from './summary';
 import { BodyScansCard, ScanSheet } from './ScanViews';
 import { AiCoachCard, AiCoachSheet } from './AiCoachViews';
 import { IncomingScan } from './IncomingScan';
+import { GlassesCard, useGlasses } from './GlassesViews';
+import { hudCard } from './glassesHud';
 import { SupplementCard, SupplementSheet } from './SupplementViews';
 import { isSupplement } from './supplements';
 import { sameScan } from './scans';
@@ -521,6 +523,19 @@ function Journal() {
     run(async () => { await storage.hideRecord(db, 'drinks', last.id); await reload(); });
   }
 
+  // Meta Ray-Ban Display glasses: today's card, redrawn whenever a number on it changes or Refresh is pinched.
+  const [glassesRefresh, setGlassesRefresh] = useState(0);
+  const glassesInput = { totals: todayTotals, goals, water: waterToday, waterGoal: settings.bodyGoals?.water, empty: !onDay(today).length };
+  const glassesKey = JSON.stringify([glassesInput, glassesRefresh]);
+  const glassesCard = useMemo(() => hudCard({ ...glassesInput, time: clockTime(new Date()) }), [glassesKey]);
+  const glasses = useGlasses({
+    card: glassesCard,
+    onAction: (id) => {
+      if (id === 'water') addWater(250);
+      if (id === 'refresh') reload().then(() => setGlassesRefresh((count) => count + 1)).catch(() => {});
+    },
+  });
+
   function saveScan(scan) {
     run(async () => {
       const original = scans.find((saved) => saved.id === scan.id);
@@ -602,6 +617,9 @@ function Journal() {
       note: doseNow?.needsLog ? 'Due now' : undefined },
     { primary: true, label: 'Water 250 mL', icon: 'water-outline', onPress: () => afterSheet(() => addWater(250)) },
     { label: 'Log a walk', icon: 'walk-outline', onPress: () => afterSheet(() => setWalking(true)) },
+    ...(glasses.ready && glasses.state.registration === 'registered' ? [{ label: glasses.state.display === 'on' ? 'Stop glasses HUD' : 'Show on glasses',
+      icon: 'glasses-outline', onPress: () => afterSheet(glasses.state.display === 'on' ? glasses.stop : glasses.show),
+      note: glasses.state.display === 'on' ? 'Showing now' : 'Meta Ray-Ban Display' }] : []),
     { label: 'Import body scan', icon: 'body-outline', onPress: () => afterSheet(() => setScanning(true)) },
     { label: 'AI Coach', icon: 'sparkles-outline', onPress: () => afterSheet(() => setAiOpen(true)), note: 'ChatGPT & Gemini' },
     healthSupported && settings.healthConnected
@@ -1172,6 +1190,7 @@ function Journal() {
         sync={<SyncCard status={syncStatus} busy={busy} syncing={syncSlow} onStart={startSync} onJoin={() => setJoining(true)}
           onSyncNow={() => runSyncNow({ loud: true })} onShowCode={() => run(async () => setPairCode((await loadPairing())?.code ?? null))}
           onLeave={leaveSync} onErase={eraseSync} />}
+        glasses={glasses.supported ? <GlassesCard glasses={glasses} /> : null}
         health={<HealthSettings supported={healthSupported} copied={settings.healthCopiedFrom} connected={Boolean(settings.healthConnected)} lastSync={settings.healthLastSync}
           records={healthRecords} errors={healthErrors} busy={busy} onConnect={connect} onSync={() => syncHealth()} onDisconnect={disconnect} />}
         onSaveGoals={(value) => run(async () => { await storage.writeSetting(db, 'goals', value); await reload(); })}
