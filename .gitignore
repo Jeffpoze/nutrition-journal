@@ -3,6 +3,9 @@ node_modules/
 dist/
 android/
 ios/
+# Native code of local Expo modules is source, not prebuild output.
+!modules/*/android/
+!modules/*/ios/
 *.jks
 .env*
 dist-ios/

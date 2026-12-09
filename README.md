@@ -12,6 +12,7 @@ A personal food and health journal for iPhone and Android, built with Expo and R
 - **Training:** an editable routine (the Lazy Bowflex Workout by default), a checklist with sets and a rest timer, per-exercise history, and walks.
 - **Doses:** a dose log and an optional weekly schedule with a one-tap "Taken now". It records what you take; it never suggests doses or timing.
 - **Reminders:** local notifications for workout days and the weekly dose, chosen per phone.
+- **Meta glasses HUD:** on Meta Ray-Ban Display glasses, a card with today's calories, protein, water, carbs and fat against your goals. It redraws as you log; pinch **+250 mL** with the Neural Band to log water, or **Refresh**.
 - **Cronometer:** a one-time move from Servings or Daily Nutrition CSV, with a review of overlaps. Importing again never duplicates entries.
 
 ## Import Arboleaf body scans
@@ -25,6 +26,16 @@ Android builds accept these files via **Share → NutriJournal**. On iPhone, sav
 The iPhone reads Apple Health (read-only): weight, body fat and lean mass from your scale, water, sleep, steps, heart data and Health app medications. Apple Health has no types for skeletal muscle, body water or visceral fat; those come from body scans.
 
 Sync runs through a Cloudflare Worker and D1 (`sync-worker/`) that only ever stores encrypted items. Pair the phones once with a QR code (Settings → Connections → Sync between phones); the key stays in the iOS Keychain / Android Keystore. It syncs on open, after changes, every minute while open, and in the background when the system allows. The newest change wins, deletions included.
+
+## Meta Ray-Ban Display glasses
+
+The HUD lives in `modules/glasses-hud`, a local Expo module around Meta's Wearables Device Access Toolkit 1.1.0 (iOS `MWDATCore` + `MWDATDisplay`, fetched by the podspec on `pod install`; Android `com.meta.wearable:mwdat-*` from Maven Central). The phone draws the whole card over Bluetooth on every change; the glasses keep nothing. `src/glassesHud.js` builds the card.
+
+1. In Meta AI, pair the glasses and turn on Developer Mode: **Settings → App Info**, tap **App Version** five times. Developer Mode needs no Wearables Developer Center app ID.
+2. In NutriJournal, **Settings → Connections → Meta glasses HUD → Set up glasses**, then **Connect in Meta AI** and approve.
+3. **Show on glasses** (also in the + menu). Swipe back on the glasses or tap **Stop showing** to close it.
+
+The toolkit needs iOS 17.2 and Android 10 or later, and Meta's iOS frameworks need a current Xcode (26.4 or later; they were built with Swift 6.4). Meta's analytics are turned off in the app's Info.plist.
 
 ## Back up and restore
 
