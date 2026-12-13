@@ -1,0 +1,8 @@
+{
+  "name": "glasses-hud",
+  "version": "0.1.0",
+  "description": "Shows a glanceable card on Meta Ray-Ban Display glasses through the Meta Wearables Device Access Toolkit.",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "private": true
+}

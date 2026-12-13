@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["GlassesHudModule"],
+    "appDelegateSubscribers": ["GlassesHudAppDelegateSubscriber"]
+  },
+  "android": {
+    "modules": ["expo.modules.glasseshud.GlassesHudModule"]
+  }
+}

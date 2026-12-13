@@ -79,7 +79,7 @@ export function RemindersCard({ choices, routine, doseSchedule, onChange }) {
   </Card>;
 }
 
-export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, aiCoach, reminders, imported = 0, initialPage, connectionStatus, savedProducts }) {
+export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onRestore, busy, version, bodyGoals, onSaveBodyGoals, health, sync, aiCoach, reminders, imported = 0, initialPage, connectionStatus, savedProducts, glasses }) {
   const [page, setPage] = useState(initialPage ?? null);
   useEffect(() => {
     if (!page) return;
@@ -163,7 +163,7 @@ export function SettingsScreen({ goals, onSaveGoals, onImport, onBackup, onResto
     </> : null}
     {page === 'products' ? savedProducts : null}
     {page === 'reminders' ? reminders : null}
-    {page === 'connections' ? <>{sync}{health}<FoodScaleCard />{aiCoach}</> : null}
+    {page === 'connections' ? <>{sync}{health}<FoodScaleCard />{glasses}{aiCoach}</> : null}
   </Screen>;
 }
 
