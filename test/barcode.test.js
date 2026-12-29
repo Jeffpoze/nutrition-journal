@@ -91,3 +91,20 @@ test('barcode products use the front thumbnail when available and skip off-site 
   assert.equal(readProduct({ ...item, image_front_thumb_url: 'https://images.openfoodfacts.org.invalid/p.jpg' }).photoUrl, small);
   assert.equal(readProduct({ product_name: 'Example cereal', image_front_url: 'file:///tmp/cereal.jpg' }).photoUrl, undefined);
 });
+
+test('personal gummy entry presets match only recognized products and respect serving units', () => {
+  const { supplementLogCount, supplementEntry, dailySupplementIngredients } = require('../src/supplements');
+  assert.equal(supplementLogCount({ barcode: '064642100047' }), 3);
+  assert.equal(supplementLogCount({ npn: '80041741', labelServing: '2 gummies' }), 3);
+  assert.equal(supplementLogCount({ barcode: '064642099945' }), 2);
+  assert.equal(supplementLogCount({ npn: '80123340' }), 2);
+  assert.equal(supplementLogCount({ barcode: '064642022004' }), 1);
+  assert.equal(supplementLogCount({ barcode: '064642100047', npn: '80123340' }), 1);
+  assert.equal(supplementLogCount({ barcode: '064642100047', labelServing: '2 tablets' }), 2);
+  const day = '2026-12-29';
+  const d = supplementEntry({ name: 'D3 gummies', barcode: '064642100047', strength: 1000, unit: 'IU', servings: 3 }, { id: 'd', day });
+  const z = supplementEntry({ name: 'Zinc gummies', barcode: '064642099945', strength: 15, unit: 'mg', servings: 2 }, { id: 'z', day });
+  const totals = dailySupplementIngredients([d, z]);
+  assert.equal(totals.find(x => x.name === 'Vitamin D3').strength, 3600);
+  assert.equal(totals.find(x => x.name === 'Zinc').strength, 30);
+});

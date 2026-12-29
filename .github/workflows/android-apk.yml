@@ -2,7 +2,7 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, tikwit-companion-motion-preview]
     paths: [.github/workflows/android-apk.yml]
   workflow_dispatch:
 
@@ -59,7 +59,7 @@ jobs:
           SIGNING_PACK: ${{ secrets.ANDROID_SIGNING_PACK }}
         run: |
           if [[ -z "$SIGNING_PACK" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
               echo "Build verified. Skipping release because the signing secret is missing."
               exit 0
             fi

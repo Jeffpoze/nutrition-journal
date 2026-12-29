@@ -17,6 +17,18 @@ function supplementServing(value) {
   return { count: Number(match[1]), singular, plural: singular === 'gummy' ? 'gummies' : singular + 's' };
 }
 
+// Personal journal entry presets, not suggested or prescribed doses. Only
+// recognized gummy products use these; existing entries and label strengths are unchanged.
+function supplementLogCount(entry) {
+  const basis = supplementServing(entry?.labelServing);
+  const label = findSupplementLabel(entry ?? {});
+  if (!entry?.labelServing || basis?.singular === 'gummy') {
+    if (label?.npn === '80041741') return 3;
+    if (label?.npn === '80123340') return 2;
+  }
+  return basis?.count ?? 1;
+}
+
 function supplementEntry({ name, strength, unit, servings, barcode, npn, ingredients, labelServing }, { id, day, time = '' }) {
   const label = name.trim();
   const count = Number(String(servings).trim().replace(',', '.'));
@@ -78,4 +90,4 @@ function ingredientAmounts(ingredients) {
   return ingredients.map(({ name, strength, unit }) => `${name} ${displayNumber(strength)} ${unit}`).join(' · ');
 }
 
-module.exports = { supplementServing, isSupplement, supplementUnits, validSupplementIngredients, supplementEntry, supplementAmount, dailySupplementIngredients, ingredientAmounts };
+module.exports = { supplementLogCount, supplementServing, isSupplement, supplementUnits, validSupplementIngredients, supplementEntry, supplementAmount, dailySupplementIngredients, ingredientAmounts };

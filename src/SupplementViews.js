@@ -7,7 +7,7 @@ import Scanner from './Scanner';
 import LabelPhoto from './LabelPhoto';
 import { confirmedSupplementRows, readSupplementRows } from './packageLabels';
 import { findSupplementLabel, lookupSupplementBarcode, lookupSupplementNpn, normalizeBarcode } from './supplementLookup';
-import { dailySupplementIngredients, ingredientAmounts, supplementAmount, supplementEntry, supplementServing, supplementUnits } from './supplements';
+import { dailySupplementIngredients, ingredientAmounts, supplementAmount, supplementEntry, supplementLogCount, supplementServing, supplementUnits } from './supplements';
 import { longDay, shortDay } from './format';
 import { colors, space } from './theme';
 import { Button, Card, Chip, Field, Notice, Press, Row, T, styles as ui } from './ui';
@@ -72,7 +72,7 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
     setNpn(entry.npn ?? '');
     setLabelRows((entry.ingredients ?? []).map((item) => `${item.name} | ${item.strength} ${item.unit}`).join('\n'));
     setLabelServing(entry.labelServing ?? '');
-    setServings(String(supplementServing(entry.labelServing)?.count ?? 1));
+    if (!editing) setServings(String(supplementLogCount(entry)));
     setShowLabel(Boolean(entry.ingredients?.length));
     setNote('Check the saved strength against your bottle.');
   }
@@ -98,13 +98,14 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
     setStrength('');
     setLabelRows('');
     setLabelServing('');
-    setServings('1');
+    if (!editing) setServings('1');
     setShowLabel(false);
     setBusy(true);
     try {
       const product = licence ? await lookupSupplementNpn(code) : await lookupSupplementBarcode(code);
       if (request.current !== attempt) return;
       setName(product.name);
+      if (!editing) setServings(String(supplementLogCount({ ...product, ...(licence ? { npn: code } : { barcode: code }) })));
       if (product.strength != null) { setStrength(String(product.strength)); setUnit(product.unit); }
       setNote(`Found via ${product.source}. Verify the name and strength on your bottle.`);
     } catch {
@@ -187,7 +188,7 @@ export function SupplementSheet({ day, editing, recent, makeId, onSave, onRemove
       </View>
     </>}
     <Field label={basis ? basis.plural[0].toUpperCase() + basis.plural.slice(1) + ' taken' : !showLabel && ingredients ? 'Gummies taken' : 'Servings taken'} value={servings}
-      helper={showLabel && labelServing.trim() ? `One serving = ${labelServing.trim()}` : undefined}
+      helper={showLabel && labelServing.trim() ? `One serving = ${labelServing.trim()}. Confirm what you actually took.` : ingredients ? 'Confirm the number you actually took. This is a logging default, not dosing advice.' : undefined}
       onChangeText={setServings} keyboardType="decimal-pad" selectTextOnFocus />
     {error ? <Notice tone={colors.danger}>{error}</Notice> : null}
 
