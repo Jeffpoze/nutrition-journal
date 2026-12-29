@@ -1,6 +1,6 @@
 // Today at a glance: rings for calories, protein, fiber and water, bars for carbs and fat.
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, space } from './theme';
 import { Notice, Press, Row, T, styles as ui } from './ui';
@@ -9,6 +9,7 @@ import { labels, number } from './format';
 
 // "620 left", "Goal reached" or "120 over", in plain words.
 function remainingText(value, goal, unit, format = number) {
+  if (value == null) return 'Not recorded';
   if (!goal) return 'No goal set';
   const left = goal - (value ?? 0);
   if (Math.abs(left) < (format === number ? 0.5 : 0.005)) return 'Goal reached';
@@ -21,7 +22,7 @@ function MiniRing({ kind, value, goal, unit, missing }) {
   const reached = goal && value != null && value >= goal;
   const water = kind === 'water';
   const litres = (n) => String(Math.round(n * 100) / 100);
-  const displayValue = water ? (value ?? 0) / 1000 : value;
+  const displayValue = water && value != null ? value / 1000 : value;
   const displayGoal = water && goal ? goal / 1000 : goal;
   const format = water ? litres : number;
   return <Row style={styles.mini}>
@@ -40,21 +41,23 @@ function MiniRing({ kind, value, goal, unit, missing }) {
 
 export function TodayDashboard({ totals, goals, water, waterGoal, empty, onSetGoals }) {
   const kcal = totals.kcal;
-  const consumed = empty ? 0 : kcal.value ?? 0;
-  const over = goals.kcal && consumed > goals.kcal;
+  const consumed = empty ? 0 : kcal.value;
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width < 370 || fontScale > 1.25;
+  const over = goals.kcal && consumed != null && consumed > goals.kcal;
   const missing = Object.entries(totals).filter(([, total]) => total.missing > 0);
   const noGoals = !goals.kcal && !goals.protein && !goals.fiber;
   return <View style={styles.card}>
-    <Row style={styles.top}>
+    <Row style={[styles.top, compact && styles.stacked]}>
       <Ring size={118} stroke={10} value={consumed} goal={goals.kcal} color={over ? colors.review : colors.accent}
-        label={`${number(consumed)} calories${goals.kcal ? ' of ' + number(goals.kcal) : ''}`}>
+        label={consumed == null ? 'Calories not recorded' : `${number(consumed)} calories${goals.kcal ? ' of ' + number(goals.kcal) : ''}`}>
         <NutrientIcon name="kcal" size={20} />
-        <T variant="title" style={styles.tabular}>{number(consumed)}</T>
-        <T variant="caption">{goals.kcal ? `of ${number(goals.kcal)} kcal` : 'kcal eaten'}</T>
-        {goals.kcal ? <T variant="caption" weight="semibold" color={over ? colors.review : colors.accent}>
+        <T variant="title" style={styles.tabular}>{consumed == null ? '—' : number(consumed)}</T>
+        <T variant="caption">{consumed == null ? 'Not recorded' : goals.kcal ? `of ${number(goals.kcal)} kcal` : 'kcal eaten'}</T>
+        {goals.kcal && consumed != null ? <T variant="caption" weight="semibold" color={over ? colors.review : colors.accent}>
           {remainingText(consumed, goals.kcal, '')}</T> : null}
       </Ring>
-      <View style={styles.minis}>
+      <View style={[styles.minis, compact && styles.minisWide]}>
         <MiniRing kind="protein" value={empty ? 0 : totals.protein.value} goal={goals.protein} unit="g"
           missing={!empty && totals.protein.missing > 0} />
         <MiniRing kind="fiber" value={empty ? 0 : totals.fiber.value} goal={goals.fiber} unit="g"
@@ -62,7 +65,7 @@ export function TodayDashboard({ totals, goals, water, waterGoal, empty, onSetGo
         <MiniRing kind="water" value={water ?? null} goal={waterGoal} unit="L" />
       </View>
     </Row>
-    <View style={styles.bars}>
+    <View style={[styles.bars, compact && { flexDirection: 'column' }]}>
       {['carbs', 'fat'].map((key) => <View key={key} style={styles.bar}>
         <Row>
           <NutrientIcon name={key} size={16} />
@@ -88,9 +91,11 @@ export function TodayDashboard({ totals, goals, water, waterGoal, empty, onSetGo
 const styles = StyleSheet.create({
   tabular: { fontVariant: ['tabular-nums'] },
   center: { alignItems: 'center', justifyContent: 'center' },
-  card: { backgroundColor: colors.surface, borderRadius: radius.card, padding: space.md + 4, gap: space.md },
+  card: { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, borderRadius: radius.card + 4, padding: space.md + 4, gap: space.md },
   top: { alignItems: 'center', gap: space.md },
   minis: { flex: 1, gap: space.sm },
+  stacked: { flexDirection: 'column', alignItems: 'center' },
+  minisWide: { flex: 0, alignSelf: 'stretch' },
   mini: { gap: space.sm },
   bars: { flexDirection: 'row', gap: space.md },
   bar: { flex: 1, gap: 6 },

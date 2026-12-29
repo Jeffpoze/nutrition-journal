@@ -4,16 +4,16 @@ Evergreen dark mode with a lime accent, built around the notebook-and-leaf mark.
 
 ## Palette
 
-Defined as `colors` in `src/App.js`. Use these tokens rather than new hex values.
+Defined as `colors` in `src/theme.js`. Use these tokens rather than new hex values.
 
 | Token | Value | Use |
 |---|---|---|
-| `background` | `#111B16` deep evergreen | Screens, bottom navigation, text on lime |
-| `surface` | `#192820` pine | Meal groups, nutrient cards, chart panels |
-| `elevated` | `#22352A` forest | Sheets, filters, selected rows, secondary buttons |
-| `border` | `#3B5245` muted pine | Dividers, field outlines, card edges |
-| `text` | `#F0F6EE` soft cream | Titles, food names, key numbers |
-| `secondary` | `#B9C8BE` soft sage | Units, dates, sources, secondary labels |
+| `background` | `#0E1915` deep evergreen | Screens, bottom navigation, text on lime |
+| `surface` | `#1B2A24` pine | Meal groups, nutrient cards, chart panels |
+| `elevated` | `#263A31` forest | Sheets, filters, selected rows, secondary buttons |
+| `border` | `#40594C` muted pine | Dividers, field outlines, card edges |
+| `text` | `#F3F7F0` soft cream | Titles, food names, key numbers |
+| `secondary` | `#C0CEC4` soft sage | Units, dates, sources, secondary labels |
 | `accent` | `#C6F78C` leaf lime | Log food, selected controls, weight trend line |
 | water (planned) | `#8CCBF4` cool blue | Hydration progress and quick adds |
 | `review` | `#F2C477` warm amber | Possible duplicates, partial totals, sync issues |
@@ -73,3 +73,7 @@ Navigation: four tabs, Today, Diary, Progress and Settings, the same on iPhone a
 - **Doses** never suggest amounts or timing. The schedule only records what the prescriber set, to drive the reminder and the one-tap log.
 - **Body scans** show values exactly as the scale app's report wrote them. Nothing is estimated or recomputed.
 - Tap targets are at least 44 pt (chips and segments included); text scales up to 2× (hero numbers 1.3×).
+
+## Companion visual preview
+
+Preserve the notebook-and-leaf identity, existing bundle IDs, database, goals, units, health source labels and all screens. Four main tabs use one 230 ms entrance transition with reduced-motion support; the active tab has a clear selected surface. Shared progress bars interpolate only the displayed ratio. The dashboard stacks its rings and bars on narrow or large-text displays and keeps unknown nutrition explicit for TiKwit food records. Settings explains pairing the existing vault with TiKwit. This is an isolated preview: physical iPhone and Pixel design approval and regression QA are required before release.

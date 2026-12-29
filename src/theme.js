@@ -1,11 +1,11 @@
 // Design tokens. See docs/DESIGN.md before adding a value here.
 export const colors = {
-  background: '#111B16',
-  surface: '#192820',
-  elevated: '#22352A',
-  border: '#3B5245',
-  text: '#F0F6EE',
-  secondary: '#B9C8BE',
+  background: '#0E1915',
+  surface: '#1B2A24',
+  elevated: '#263A31',
+  border: '#40594C',
+  text: '#F3F7F0',
+  secondary: '#C0CEC4',
   placeholder: '#8D9C91',
   accent: '#C6F78C',
   accentMuted: '#3E5A2A',
