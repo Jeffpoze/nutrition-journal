@@ -15,7 +15,7 @@ import * as storage from './storage';
 import { buildBackup, readBackup, restoreExtras, restorePlan } from './backup';
 import { copyDay, daysBetween, eatingWindow, foodKey, makeMeal, missingMacros, proteinPicks, rangeSummary, recentFoods, shiftDay, toFood, weekOf } from './foods';
 import { colors, space, touch } from './theme';
-import { Notice, Press, T, Toast } from './ui';
+import { MotionScreen, Notice, Press, T, Toast } from './ui';
 import { EntrySheet, MealBuilder, Sheet } from './components';
 import { DiaryScreen, ProgressScreen, TodayScreen, workoutState } from './screens';
 import { ImportReview, RemindersCard, SettingsScreen } from './SettingsScreen';
@@ -75,7 +75,7 @@ function TabBar({ tab, onChange, onAdd }) {
   const item = (entry) => {
     const active = tab === entry.key;
     return <Press key={entry.key} role="tab" selected={active} label={entry.label} onPress={() => onChange(entry.key)} style={styles.tab}>
-      <Ionicons name={active ? entry.icon : entry.icon + '-outline'} size={24} color={active ? colors.accent : colors.secondary} />
+      <View style={[styles.tabIcon, active && styles.tabIconActive]}><Ionicons name={active ? entry.icon : entry.icon + '-outline'} size={23} color={active ? colors.accent : colors.secondary} /></View>
       <T variant="caption" weight={active ? 'semibold' : undefined} color={active ? colors.text : colors.secondary}>{entry.label}</T>
     </Press>;
   };
@@ -1128,6 +1128,7 @@ function Journal() {
   return <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
     <StatusBar barStyle="light-content" backgroundColor={colors.background} />
     <View style={styles.grow}>
+      <MotionScreen cue={tab} style={styles.grow}>
       {tab === 'today' && <TodayScreen repulse={repulseWorkouts} onRemoveRepulse={removeRepulseWorkout} day={today} entries={onDay(today)} supplements={supplementsFor(today)} goals={goals} onOpen={setOpen}
         onLog={(meal) => startLog(today, meal)} onScan={() => startLog(today, undefined, { mode: 'scan' })} onRecipe={() => setRecipeOpen(true)}
         pantry={<PantryCard stocks={stocks} shoppingCount={groceries.needed.length} onPress={() => setPantryOpen('inventory')}
@@ -1197,9 +1198,10 @@ function Journal() {
         imported={visible.filter((entry) => entry.source === 'cronometer' || entry.source === 'summary').length}
         reminders={<RemindersCard choices={reminderChoices} routine={routine} doseSchedule={doseSchedule} onChange={setReminder} />}
         onImport={chooseImport} onBackup={exportBackup} onRestore={chooseRestore} />}
+      </MotionScreen>
       {syncSlow ? <View style={styles.syncPill} pointerEvents="none" accessibilityLiveRegion="polite">
         <ActivityIndicator size="small" color={colors.accent} />
-        <T variant="caption" color={colors.text}>Syncing with your other phone…</T>
+        <T variant="caption" color={colors.text}>Updating your shared journal…</T>
       </View> : null}
       <Toast key={toast?.message} message={toast?.message} action={toast?.action}
         onAction={() => { const action = toast.onAction; setToast(null); run(action); }} onHide={() => setToast(null)} />
@@ -1291,8 +1293,10 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   grow: { flex: 1 },
   tabBar: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
-    backgroundColor: colors.background, paddingTop: 6 },
-  tab: { flex: 1, minHeight: touch + 8, alignItems: 'center', justifyContent: 'center', gap: 2 },
+    backgroundColor: colors.surface, paddingTop: 6, paddingHorizontal: 4 },
+  tab: { flex: 1, minHeight: touch + 8, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  tabIcon: { width: 48, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
+  tabIconActive: { backgroundColor: colors.elevated, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   addSlot: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   add: { width: 56, height: 56, borderRadius: 28, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   actionGroup: { gap: space.sm },

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, InputAccessoryView, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, InputAccessoryView, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, fonts, radius, size, space, touch } from './theme';
 
@@ -7,6 +7,28 @@ let reduceMotion = false;
 AccessibilityInfo.isReduceMotionEnabled?.().then((value) => { reduceMotion = value; }).catch(() => {});
 AccessibilityInfo.addEventListener?.('reduceMotionChanged', (value) => { reduceMotion = value; });
 export const motionReduced = () => reduceMotion;
+
+// The same accessible, restrained entrance transition for the four main tabs.
+export function MotionScreen({ cue, children, style }) {
+  const value = useRef(new Animated.Value(1)).current;
+  const [reduced, setReduced] = useState(motionReduced);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled?.().then((enabled) => { if (alive) setReduced(enabled); }).catch(() => {});
+    const subscription = AccessibilityInfo.addEventListener?.('reduceMotionChanged', setReduced);
+    return () => { alive = false; subscription?.remove(); };
+  }, []);
+  useEffect(() => {
+    value.stopAnimation();
+    if (reduced) { value.setValue(1); return undefined; }
+    value.setValue(0);
+    const animation = Animated.timing(value, { toValue: 1, duration: 230, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    animation.start();
+    return () => animation.stop();
+  }, [cue, reduced, value]);
+  return <Animated.View style={[style, { opacity: value.interpolate({ inputRange: [0, 1], outputRange: [0.82, 1] }),
+    transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [5, 0] }) }] }]}>{children}</Animated.View>;
+}
 
 // Text variants: hero numbers, titles, body and captions. Values outweigh labels.
 export function T({ variant = 'body', color, weight, style, children, ...props }) {
@@ -101,9 +123,15 @@ export function Field({ label, helper, error, style, ...props }) {
 
 export function Progress({ value, goal, color = colors.accent, label }) {
   const ratio = goal ? Math.max(0, Math.min(1, (value ?? 0) / goal)) : 0;
+  const animated = useRef(new Animated.Value(ratio)).current;
+  useEffect(() => {
+    if (motionReduced()) { animated.setValue(ratio); return undefined; }
+    const movement = Animated.timing(animated, { toValue: ratio, duration: 420, easing: Easing.out(Easing.cubic), useNativeDriver: false });
+    movement.start(); return () => movement.stop();
+  }, [ratio, animated]);
   return <View style={styles.track} accessibilityRole="progressbar" accessibilityLabel={label}
-    accessibilityValue={goal ? { min: 0, max: Math.round(goal), now: Math.round(value ?? 0) } : undefined}>
-    <View style={[styles.fill, { width: `${ratio * 100}%`, backgroundColor: color }]} />
+    accessibilityValue={goal && value != null ? { min: 0, max: Math.round(goal), now: Math.round(value) } : undefined}>
+    <Animated.View style={[styles.fill, { width: animated.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }), backgroundColor: color }]} />
   </View>;
 }
 

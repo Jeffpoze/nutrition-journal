@@ -37,8 +37,8 @@ export function SyncCard({ status, busy, syncing, onStart, onJoin, onSyncNow, on
     <Row>
       <Ionicons name="sync-outline" size={22} color={colors.accent} />
       <View style={ui.grow}>
-        <T weight="semibold">Sync between phones</T>
-        <T variant="caption">Keep your iPhone and Pixel in step automatically: diary, Apple Health data, workouts, doses, meals and goals.</T>
+        <T weight="semibold">Sync devices & TiKwit</T>
+        <T variant="caption">Keep NutriJournal devices in step. TiKwit can join this same encrypted vault for food, pantry and shopping records.</T>
       </View>
     </Row>
     <T variant="caption">Data is encrypted on the phone before it leaves. The sync service only stores scrambled data it can't read. The key stays on your phones.</T>
@@ -46,21 +46,21 @@ export function SyncCard({ status, busy, syncing, onStart, onJoin, onSyncNow, on
       <View style={ui.grow}><Button kind="primary" icon="qr-code-outline" onPress={onStart} disabled={busy}>Start here</Button></View>
       <View style={ui.grow}><Button icon="scan-outline" onPress={onJoin} disabled={busy}>Join</Button></View>
     </Row>
-    <T variant="caption">Start on the phone that has your data (your iPhone), then tap Join on the other phone and scan the code.</T>
+    <T variant="caption">Start only if you do not already have a vault. If you are already paired, use the existing pairing code in TiKwit; do not create a new vault.</T>
   </Card>;
   const last = status.last;
   return <Card>
     <Row>
       <Ionicons name="sync" size={22} color={last?.error ? colors.review : colors.accent} />
       <View style={ui.grow}>
-        <T weight="semibold">Sync between phones · on</T>
+        <T weight="semibold">Shared journal sync · on</T>
         <T variant="caption">{syncing ? 'Syncing now…' : last?.ok ? `Last synced ${when(last.ok)}` : 'Not synced yet'}
           {status.pending ? ` · ${status.pending} ${status.pending === 1 ? 'change' : 'changes'} waiting` : ''}</T>
       </View>
       <Button compact icon="refresh" onPress={onSyncNow} disabled={busy || syncing}>{syncing ? 'Syncing' : 'Sync'}</Button>
     </Row>
     {last?.error ? <Notice>{last.error}</Notice> : null}
-    <T variant="caption">Syncs when you open the app, after you save something, and every minute while it's open.</T>
+    <T variant="caption">Syncs on open, after you save, and every minute while open. TiKwit uses the same pantry and food records after one-time pairing.</T>
     <Row>
       <View style={ui.grow}><Button icon="qr-code-outline" onPress={onShowCode}>Pairing code</Button></View>
       <View style={ui.grow}><Button kind="ghost" icon="unlink-outline" onPress={onLeave}>Stop on this phone</Button></View>
@@ -71,10 +71,10 @@ export function SyncCard({ status, busy, syncing, onStart, onJoin, onSyncNow, on
 
 export function PairingSheet({ code, onClose }) {
   if (!code) return null;
-  return <Sheet visible onClose={onClose} title="Pair your other phone" subtitle="Keep this code private: it unlocks your synced data"
+  return <Sheet visible onClose={onClose} title="Pair a phone or TiKwit" subtitle="Keep this code private: it unlocks your entire synced vault"
     footer={<Button kind="primary" onPress={onClose}>Done</Button>}>
     <View style={ui.center}><QRCode value={code} /></View>
-    <T variant="caption">On the other phone, open Settings → Connections → Sync between phones → Join, then scan this code. Or type it in:</T>
+    <T variant="caption">For NutriJournal on another phone, open Settings → Connections → Join. For TiKwit, open its Connections & preferences screen and enter this existing code once. Never send this code in chat or email.</T>
     <Card style={styles.code}><T selectable style={styles.mono}>{code}</T></Card>
   </Sheet>;
 }
