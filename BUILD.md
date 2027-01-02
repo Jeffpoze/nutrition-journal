@@ -37,3 +37,7 @@ If we later consider changing the pantry control, compare the two designs with t
 ## pstack in Codex
 
 This checkout includes Lauren Tan's `unslop`, `technical-writing`, and `tdd` skills. Use them by name in Codex. The source is pinned to [cursor/plugins at 6806285](https://github.com/cursor/plugins/tree/6806285baa693aa11896f68bdb1b9d12d54ff779/pstack). See the [MIT license](.agents/skills/PSTACK-LICENSE). The steps above adapt pstack's planning and review practices to this repository. The verification skill supplies NutriJournal's commands and device scenarios. Cursor's full pstack plugin is a separate installation for teams that use Cursor.
+
+## UI review reference
+
+[Itesh Jain's unslop-ui](https://github.com/initeshjain/unslop-ui/blob/508c7de9caa92effd754d10ab4d65646e26ad9ca/SKILL.md) is the reference for the 83-rule visual audit. Use the checklist with the Studio UI/UX gate and the approved NutriJournal design tokens in [docs/DESIGN.md](docs/DESIGN.md). For native screens, review captures from the relevant Android or iOS builds at the target device sizes. Use the pstack `unslop` skill for prose.
