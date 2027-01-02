@@ -16,3 +16,11 @@ Apply all relevant 83 anti-slop checks across color/surfaces, typography/formatt
 
 Existing project-specific instructions and approved decisions remain in force.
 <!-- STUDIO-UI-UX:END -->
+
+## Build and verification
+
+Use [BUILD.md](BUILD.md) for features that need a product decision, a prototype comparison, or work across several areas. For a focused bug, record the reproduction and the expected behavior, then run the closest existing check.
+
+- Trace the user action through the state it changes before editing. Check storage, sync, and pantry effects when the change crosses those boundaries.
+- Use the repository's `tdd` skill for a bug with a practical failing test. Use `unslop` for a prose review of changed documentation and release notes. The Studio UI/UX gate above covers interface changes.
+- Use [verify-nutrijournal](.agents/skills/verify-nutrijournal/SKILL.md) to select tests and record the evidence before handoff. Report launch, in-app behavior, and automated tests by the evidence each produced.
